@@ -8,8 +8,9 @@ Tables: overall means, per-scenario metrics, generalization gaps, LSTM vs
 Transformer, per-window-length AUROC, error counts, training summary, dataset
 statistics, and parameter counts. Figures: loss curves, per-scenario AUROC,
 AUROC gaps, per-length AUROC, and test score distributions. If
-scripts/run_stide.py or scripts/run_logreg.py output exists (default
-<results-root>_stide / _logreg), baseline tables and figures are added. Missing runs are left blank, so the
+output of scripts/run_stide.py, run_logreg.py, benign_threshold.py or
+run_nextcall.py / rescore_nextcall.py exists (default <results-root>_stide / _logreg /
+_benign_tau / _nextcall / _nextcall_rescored), tables and figures for them are added. Missing runs are left blank, so the
 script can be run before the grid has finished.
 """
 from __future__ import annotations
@@ -32,8 +33,17 @@ from lidds_gen.data import SCENARIOS  # noqa: E402
 MODELS = ("lstm", "transformer")
 CONDITIONS = ("seen", "seen_all", "held_out")
 LENGTHS = ("50", "100", "200")
-LABEL = {"lstm": "LSTM", "transformer": "Transformer", "logreg": "LogReg", "seen": "Seen", "seen_all": "Seen (all)",
+LABEL = {"lstm": "LSTM", "transformer": "Transformer", "logreg": "LogReg",
+         "lstm_btau": "LSTM (benign τ)", "transformer_btau": "Transformer (benign τ)",
+         "nextcall_lstm": "Next-call LSTM", "nextcall_transformer": "Next-call Transformer",
+         "nextcall_lstm_rescored": "Next-call LSTM (rescored)",
+         "nextcall_transformer_rescored": "Next-call Transformer (rescored)", "seen": "Seen", "seen_all": "Seen (all)",
          "held_out": "Held-out"}
+# Every method in table order; extra methods appear only when their output exists.
+METHODS = ("lstm", "transformer", "lstm_btau", "transformer_btau", "nextcall_lstm", "nextcall_transformer",
+           "nextcall_lstm_rescored", "nextcall_transformer_rescored", "logreg")
+NEXTCALL = ("nextcall_lstm", "nextcall_transformer")
+RESCORED = ("nextcall_lstm_rescored", "nextcall_transformer_rescored")
 SHORT = {"Bruteforce_CWE-307": "Bruteforce", "CWE-89-SQL-injection": "SQL injection",
          "PHP_CWE-434": "PHP upload", "EPS_CWE-434": "EPS upload"}
 
@@ -228,13 +238,34 @@ def stide_metric(stide, n, scenario, name):
     return None if m is None else m["test"].get(name)
 
 
-def load_logreg(root: Path | None) -> dict:
-    """{("logreg", condition, scenario): {"result": metrics.json}} from scripts/run_logreg.py, or {}."""
+def load_method_runs(root: Path | None, pattern: str, rename=lambda name: name) -> dict:
+    """{(method, condition, scenario): {"result": metrics.json}} for output laid out as
+    <root>/<method>/<condition>/<scenario>/metrics.json, or {} when root is missing."""
     if root is None or not root.is_dir():
         return {}
-    return {("logreg", path.parents[1].name, path.parent.name):
+    return {(rename(path.parents[2].name), path.parents[1].name, path.parent.name):
             {"result": json.loads(path.read_text(encoding="utf-8"))}
-            for path in sorted(root.glob("logreg/*/*/metrics.json"))}
+            for path in sorted(root.glob(pattern))}
+
+
+def load_logreg(root: Path | None) -> dict:
+    """scripts/run_logreg.py output."""
+    return load_method_runs(root, "logreg/*/*/metrics.json")
+
+
+def load_benign_tau(root: Path | None) -> dict:
+    """scripts/benign_threshold.py output: the classifier Held-out runs with τ from benign validation data."""
+    return load_method_runs(root, "*/held_out/*/metrics.json", lambda name: f"{name}_btau")
+
+
+def load_nextcall(root: Path | None) -> dict:
+    """scripts/run_nextcall.py output."""
+    return load_method_runs(root, "nextcall_*/held_out/*/metrics.json")
+
+
+def load_rescored(root: Path | None) -> dict:
+    """scripts/rescore_nextcall.py output."""
+    return load_method_runs(root, "nextcall_*_rescored/held_out/*/metrics.json")
 
 
 def paired(get_a, get_b, scenarios) -> list:
@@ -248,30 +279,52 @@ def paired(get_a, get_b, scenarios) -> list:
     return [fmt(mean(diffs)), f"{wins}/{losses}", fmt(p, 4)]
 
 
-def baseline_tables(runs, stide, logreg, scenarios) -> dict[str, tuple[list, list]]:
-    """STIDE (held-out by construction: it never sees an attack) and the bag-of-calls logistic regression
-    (trained in the same three conditions as the neural models) next to the neural runs."""
+def baseline_tables(runs, stide, extra, scenarios) -> dict[str, tuple[list, list]]:
+    """Baselines and model variants next to the classifier runs. ``extra`` holds runs keyed
+    (method, condition, scenario) for the methods in METHODS other than the classifiers
+    (logistic regression, benign-τ Held-out, next-call models); STIDE is held-out by
+    construction (it never sees an attack)."""
     t = {}
-    allruns = {**runs, **logreg}
+    allruns = {**runs, **extra}
     ngrams = sorted({n for n, _ in stide})
-    models = MODELS + (("logreg",) if logreg else ())
+    present = [m for m in METHODS if any(k[0] == m for k in allruns)]
     names = ("auroc", "auprc", "f1", "precision", "recall", "fpr")
 
-    rows = [[LABEL[m], LABEL[c], sum((m, c, s) in allruns for s in scenarios)]
-            + [fmt(mean([metric(allruns, m, c, s, k) for s in scenarios])) for k in names]
-            for c in CONDITIONS for m in models]
+    def no_detections(get):
+        return sum(get(s) == 0 for s in scenarios if get(s) is not None)
+
+    rows = []
+    for c in CONDITIONS:
+        for m in present:
+            if any((m, c, s) in allruns for s in scenarios):
+                rows.append([LABEL[m], LABEL[c], sum((m, c, s) in allruns for s in scenarios)]
+                            + [fmt(mean([metric(allruns, m, c, s, k) for s in scenarios])) for k in names]
+                            + [no_detections(lambda s, m=m, c=c: metric(allruns, m, c, s, "tp"))])
     rows += [[f"STIDE n = {n}", LABEL["held_out"], sum((n, s) in stide for s in scenarios)]
-             + [fmt(mean([stide_metric(stide, n, s, k) for s in scenarios])) for k in names] for n in ngrams]
-    t["baselines_overall"] = (["Method", "Condition", "Runs", "AUROC", "AUPRC", "F1", "Precision", "Recall", "FPR"],
-                              rows)
+             + [fmt(mean([stide_metric(stide, n, s, k) for s in scenarios])) for k in names]
+             + [no_detections(lambda s, n=n: stide_metric(stide, n, s, "tp"))] for n in ngrams]
+    t["baselines_overall"] = (["Method", "Condition", "Runs", "AUROC", "AUPRC", "F1", "Precision", "Recall", "FPR",
+                               "Targets with no detections"], rows)
+
+    def held(m):
+        return lambda s, k: metric(allruns, m, "held_out", s, k)
 
     cols = [(f"STIDE n = {n}", lambda s, k, n=n: stide_metric(stide, n, s, k)) for n in ngrams]
-    cols += [(f"{LABEL[m]} Held-out", lambda s, k, m=m: metric(allruns, m, "held_out", s, k))
-             for m in reversed(models)]
+    order = ["logreg", "lstm", "transformer", *NEXTCALL, *RESCORED]
+    cols += [(f"{LABEL[m]} Held-out" if m in MODELS else LABEL[m], held(m)) for m in order if m in present]
     for name in ("auroc", "auprc"):
         rows = [[s] + [fmt(get(s, name)) for _, get in cols] for s in scenarios]
         rows.append(["**Mean**"] + [fmt(mean([get(s, name) for s in scenarios])) for _, get in cols])
         t[f"held_out_{name}_by_scenario"] = (["Scenario"] + [h for h, _ in cols], rows)
+
+    f1_cols = [(LABEL[m], held(m)) for m in ("lstm", "lstm_btau", "transformer", "transformer_btau", "logreg",
+                                             *NEXTCALL, *RESCORED) if m in present]
+    if 6 in ngrams:
+        f1_cols.insert(len(f1_cols) - sum(m in present for m in (*NEXTCALL, *RESCORED)), ("STIDE n = 6",
+                       lambda s, k: stide_metric(stide, 6, s, k)))
+    rows = [[s] + [fmt(get(s, "f1")) for _, get in f1_cols] for s in scenarios]
+    rows.append(["**Mean**"] + [fmt(mean([get(s, "f1") for s in scenarios])) for _, get in f1_cols])
+    t["held_out_f1_by_scenario"] = (["Scenario"] + [h for h, _ in f1_cols], rows)
 
     if stide:
         rows = []
@@ -284,7 +337,8 @@ def baseline_tables(runs, stide, logreg, scenarios) -> dict[str, tuple[list, lis
         t["stide_comparison"] = (["STIDE", "Neural model", "AUROC − Held-out", "+/−", "p", "AUPRC − Held-out",
                                   "+/−", "p", "AUROC − Seen (all)", "+/−", "p"], rows)
 
-    if logreg:
+    if "logreg" in present:
+        logreg = {k: v for k, v in extra.items() if k[0] == "logreg"}
         rows = [[s] + [fmt(metric(logreg, "logreg", c, s, "auroc")) for c in CONDITIONS] for s in scenarios]
         rows.append(["**Mean**"] + [fmt(mean([metric(logreg, "logreg", c, s, "auroc") for s in scenarios]))
                                     for c in CONDITIONS])
@@ -299,6 +353,26 @@ def baseline_tables(runs, stide, logreg, scenarios) -> dict[str, tuple[list, lis
                 rows.append(row)
         t["logreg_comparison"] = (["Condition", "Neural model", "AUROC LogReg − neural", "+/−", "p",
                                    "AUPRC LogReg − neural", "+/−", "p"], rows)
+
+    rows = []
+    for nc, arch in [*zip(NEXTCALL, MODELS), *zip(RESCORED, MODELS)]:
+        if nc not in present:
+            continue
+        others = [(LABEL[f"nextcall_{arch}"], held(f"nextcall_{arch}"))] if nc in RESCORED else []
+        others += [(f"{LABEL[arch]} Held-out", held(arch)), (f"{LABEL[arch]} Seen (all)",
+                  lambda s, k, a=arch: metric(runs, a, "seen_all", s, k))]
+        if 6 in ngrams:
+            others.append(("STIDE n = 6", lambda s, k: stide_metric(stide, 6, s, k)))
+        if "logreg" in present:
+            others.append(("LogReg Held-out", held("logreg")))
+        for label, get in others:
+            row = [LABEL[nc], label]
+            for k in ("auroc", "auprc", "f1"):
+                row += paired(lambda s: metric(allruns, nc, "held_out", s, k), lambda s: get(s, k), scenarios)
+            rows.append(row)
+    if rows:
+        t["nextcall_comparison"] = (["Next-call model", "Compared with", "AUROC difference", "+/−", "p",
+                                     "AUPRC difference", "+/−", "p", "F1 difference", "+/−", "p"], rows)
     return t
 
 
@@ -387,8 +461,9 @@ def style(ax, grid_axis="y", integer_x=False):
     ax.set_axisbelow(True)
 
 
-def figures(runs, scenarios, out: Path, plt, stide=None, logreg=None):
-    stide, logreg = stide or {}, logreg or {}
+def figures(runs, scenarios, out: Path, plt, stide=None, extra=None):
+    stide, extra = stide or {}, extra or {}
+    logreg = {k: v for k, v in extra.items() if k[0] == "logreg"}
     plt.rcParams.update({"font.size": 9, "axes.labelcolor": INK2, "axes.titlesize": 9,
                          "axes.titlecolor": INK, "figure.facecolor": "#fcfcfb", "axes.facecolor": "#fcfcfb",
                          "savefig.facecolor": "#fcfcfb", "legend.frameon": False, "legend.fontsize": 8})
@@ -596,6 +671,34 @@ def figures(runs, scenarios, out: Path, plt, stide=None, logreg=None):
         fig.savefig(out / "logreg_vs_neural.png", dpi=200, bbox_inches="tight", pad_inches=0.15)
         plt.close(fig)
         written.append("logreg_vs_neural.png")
+
+    # Next-call models against the classifier Held-out runs and STIDE, one point per target.
+    if any(k[0] in NEXTCALL for k in extra):
+        refs = [("Classifier Held-out AUROC (same architecture)", lambda s, arch: metric(runs, arch, "held_out", s,
+                                                                                          "auroc"))]
+        if any(n == 6 for n, _ in stide):
+            refs.append(("STIDE (n = 6) AUROC", lambda s, arch: stide_metric(stide, 6, s, "auroc")))
+        fig, axes = plt.subplots(1, len(refs), figsize=(4.3 * len(refs) + 0.6, 4.4), sharey=True, squeeze=False)
+        for ax, (xlabel, ref) in zip(axes[0], refs):
+            ax.plot([0.4, 1.0], [0.4, 1.0], color=MUTED, lw=1, ls=":", zorder=1)
+            for nc, arch in zip(NEXTCALL, MODELS):
+                pts = [(ref(s, arch), metric(extra, nc, "held_out", s, "auroc")) for s in scenarios]
+                pts = [p for p in pts if p[0] is not None and p[1] is not None]
+                ax.scatter([p[0] for p in pts], [p[1] for p in pts], s=34, color=MODEL_COLOR[arch],
+                           edgecolor=SURFACE, linewidth=1.2, label=LABEL[nc], zorder=3)
+            ax.set_xlim(0.4, 1.0)
+            ax.set_ylim(0.4, 1.0)
+            ax.set_aspect("equal")
+            style(ax, grid_axis="both")
+            ax.set_xlabel(xlabel)
+        axes[0][0].set_ylabel("Next-call model AUROC")
+        fig.legend(*axes[0][0].get_legend_handles_labels(), loc="upper right", ncol=2)
+        fig.suptitle("Unseen attacks: next-call models per target (above the dotted line = next-call better)",
+                     x=0.01, ha="left", color=INK, fontsize=9)
+        fig.tight_layout(rect=(0, 0, 1, 0.93))
+        fig.savefig(out / "nextcall_vs_held_out.png", dpi=200, bbox_inches="tight", pad_inches=0.15)
+        plt.close(fig)
+        written.append("nextcall_vs_held_out.png")
     return written
 
 
@@ -609,6 +712,12 @@ def main() -> None:
                     help="scripts/run_stide.py output (default: <results-root>_stide, skipped if missing)")
     ap.add_argument("--logreg-root", default=None,
                     help="scripts/run_logreg.py output (default: <results-root>_logreg, skipped if missing)")
+    ap.add_argument("--benign-tau-root", default=None,
+                    help="scripts/benign_threshold.py output (default: <results-root>_benign_tau)")
+    ap.add_argument("--nextcall-root", default=None,
+                    help="scripts/run_nextcall.py output (default: <results-root>_nextcall)")
+    ap.add_argument("--rescored-root", default=None,
+                    help="scripts/rescore_nextcall.py output (default: <results-root>_nextcall_rescored)")
     args = ap.parse_args()
     root = Path(args.results_root)
     runs = load_runs(root)
@@ -616,13 +725,19 @@ def main() -> None:
         raise SystemExit(f"No completed runs under {args.results_root}")
     scenarios = [s for s in SCENARIOS if any(k[2] == s for k in runs)]
     stide = load_stide(Path(args.stide_root) if args.stide_root else root.with_name(root.name + "_stide"))
-    logreg = load_logreg(Path(args.logreg_root) if args.logreg_root else root.with_name(root.name + "_logreg"))
+    def sibling(arg, suffix):
+        return Path(arg) if arg else root.with_name(root.name + suffix)
+
+    logreg = load_logreg(sibling(args.logreg_root, "_logreg"))
+    extra = {**logreg, **load_benign_tau(sibling(args.benign_tau_root, "_benign_tau")),
+             **load_nextcall(sibling(args.nextcall_root, "_nextcall")),
+             **load_rescored(sibling(args.rescored_root, "_nextcall_rescored"))}
     out = Path(args.output)
     out.mkdir(parents=True, exist_ok=True)
 
     t = tables(runs, scenarios)
-    if stide or logreg:
-        t.update(baseline_tables(runs, stide, logreg, scenarios))
+    if stide or extra:
+        t.update(baseline_tables(runs, stide, extra, scenarios))
     t["dataset"], pooled = dataset_table(runs, scenarios)
     t["parameters"], t["parameters_by_module"], vocab_sizes = parameter_table(runs)
     for name, (headers, rows) in t.items():
@@ -640,10 +755,14 @@ def main() -> None:
         ("Transformer vs LSTM (paired by scenario)", "model_comparison"),
         ("Mean test AUROC and F1 by requested window length", "by_length"),
         ("Errors at τ, pooled over scenarios", "errors"),
-        ("Baselines next to the neural models (mean over target scenarios; STIDE τ keeps benign validation "
-         "FPR ≤ 1%, LogReg τ is chosen like the neural models)", "baselines_overall"),
+        ("Baselines and model variants (mean over target scenarios). STIDE, next-call and benign-τ rows "
+         "choose τ so that the target's benign validation FPR ≤ 1%; the other rows choose τ for F1 on validation "
+         "data", "baselines_overall"),
         ("Held-out test AUROC by scenario, baselines and neural models", "held_out_auroc_by_scenario"),
         ("Held-out test AUPRC by scenario, baselines and neural models", "held_out_auprc_by_scenario"),
+        ("Held-out test F1 by scenario under each threshold rule", "held_out_f1_by_scenario"),
+        ("Next-call models minus other methods (mean over scenarios; +/− = scenarios where the next-call model "
+         "is higher/lower; two-sided sign test)", "nextcall_comparison"),
         ("STIDE minus neural model (mean over scenarios; +/− = scenarios where STIDE is higher/lower; "
          "two-sided sign test)", "stide_comparison"),
         ("Bag-of-calls logistic regression: test AUROC by scenario and condition", "logreg_auroc_by_scenario"),
@@ -680,7 +799,7 @@ def main() -> None:
         import matplotlib.pyplot as plt
         fig_dir = Path(args.figures)
         fig_dir.mkdir(parents=True, exist_ok=True)
-        for name in figures(runs, scenarios, fig_dir, plt, stide, logreg):
+        for name in figures(runs, scenarios, fig_dir, plt, stide, extra):
             print(f"[done] figure -> {fig_dir / name}")
 
 

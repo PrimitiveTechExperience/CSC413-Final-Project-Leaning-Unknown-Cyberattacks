@@ -27,4 +27,7 @@ def build_model(name: str, vocab_size: int, cfg: dict[str, Any], max_length: int
     raise ValueError(f"Unknown model {name!r}")
 
 
-__all__ = ["LSTMClassifier", "TransformerClassifier", "build_model"]
+from .nextcall import NextCallLSTM, NextCallTransformer, build_nextcall_model  # noqa: E402
+
+__all__ = ["LSTMClassifier", "TransformerClassifier", "build_model",
+           "NextCallLSTM", "NextCallTransformer", "build_nextcall_model"]
