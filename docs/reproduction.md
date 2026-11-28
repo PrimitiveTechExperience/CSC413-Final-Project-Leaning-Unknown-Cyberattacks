@@ -236,6 +236,62 @@ python scripts/run_stide.py --config configs/local-gpu.yaml
   Compare its AUROC/AUPRC with the Held-out rows; its F1 uses a different
   threshold rule from the neural models, so treat it as secondary.
 
-`analyze_results.py` picks up both baselines' output automatically (or pass
-`--stide-root` / `--logreg-root`) and adds their tables to `results_summary/`
-and `figures/stide_vs_held_out.png` and `figures/logreg_vs_neural.png`.
+## 8. Held-out improvements (GPU)
+
+Both follow the STIDE threshold rule (τ at ≤ 1% FPR on the target's benign
+validation windows, which the Held-out runs never use) and write next to
+`paths.results_root` like the baselines.
+
+### Benign threshold for the existing held-out models
+
+```powershell
+python scripts/benign_threshold.py --config configs/local-gpu.yaml
+```
+
+For every Held-out run it rebuilds the target's benign validation and test
+windows, reloads `model.pt`, recomputes the test scores and checks them against
+the saved `test_predictions.npz` (a mismatch fails that run), then sets τ from
+the benign validation scores. No training; a few minutes on a GPU. Writes
+`<results_root>_benign_tau/<model>/held_out/<scenario>/metrics.json` (with the
+original τ for comparison) and `benign_threshold_summary.csv`.
+
+### Next-call prediction models
+
+```powershell
+python scripts/run_nextcall.py --config configs/local-gpu.yaml
+```
+
+Trains a next-call LSTM and Transformer per target on the target's benign
+training windows only, with the classifiers' hyperparameters, and scores each
+test window by its mean negative log-likelihood per call. The test windows are
+cross-checked against the classifier runs. About 6.5 hours for all 30 runs on a
+GTX 1660 Ti (Transformer about twice as slow as the LSTM). Writes
+`<results_root>_nextcall/nextcall_<model>/held_out/<scenario>/{model.pt,storage_to_model_ids.npy,test_predictions.npz,metrics.json}`
+and `nextcall_summary.csv`. `metrics.json` is written last, so an interrupted
+run restarts only the target it was on. `--models`, `--scenarios`, `--out` and
+`--set training.epochs=N` select a subset or a variant (the 40-epoch check in
+the README used `--models transformer --set training.epochs=40 --out <results_root>_nextcall_e40`).
+
+### Rescoring the next-call models
+
+```powershell
+python scripts/rescore_nextcall.py --config configs/local-gpu.yaml
+```
+
+Reloads each saved next-call model (no training), checks that its recomputed
+mean-NLL test scores match `test_predictions.npz`, and computes the window
+scores in `CALL_RULES` (`src/lidds_gen/training/nextcall.py`) on the target's
+benign validation and test windows. For each target it keeps the rule with the
+best mean test AUROC over the other targets and sets τ at 1% benign FPR. About
+10 minutes on a GPU. Writes cached scores to
+`<results_root>_nextcall_rescored/scores/`, `nextcall_<model>_rescored/held_out/<scenario>/metrics.json`
+(including every rule's metrics) and `rescored_summary.csv`.
+
+## 9. Analysis of the extra runs
+
+`analyze_results.py` picks up all of this output automatically (or pass
+`--stide-root`, `--logreg-root`, `--benign-tau-root`, `--nextcall-root`,
+`--rescored-root`) and
+adds their tables to `results_summary/` and the figures
+`stide_vs_held_out.png`, `logreg_vs_neural.png` and `nextcall_vs_held_out.png`
+to `figures/`.

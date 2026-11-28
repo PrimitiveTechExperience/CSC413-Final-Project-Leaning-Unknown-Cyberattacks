@@ -1,0 +1,19 @@
+Next-call model,Compared with,AUROC difference,+/−,p,AUPRC difference,+/−,p,F1 difference,+/−,p
+Next-call LSTM,LSTM Held-out,0.036,11/4,0.1185,0.051,13/2,0.0074,0.207,14/1,0.0010
+Next-call LSTM,LSTM Seen (all),-0.056,1/14,0.0010,-0.086,2/13,0.0074,-0.084,6/9,0.6072
+Next-call LSTM,STIDE n = 6,0.027,14/1,0.0010,0.001,10/5,0.3018,-0.043,7/8,1.0000
+Next-call LSTM,LogReg Held-out,0.040,11/4,0.1185,0.068,11/4,0.1185,0.270,14/1,0.0010
+Next-call Transformer,Transformer Held-out,0.060,12/3,0.0352,0.084,13/2,0.0074,0.208,14/1,0.0010
+Next-call Transformer,Transformer Seen (all),-0.039,4/11,0.1185,-0.059,2/13,0.0074,-0.045,7/8,1.0000
+Next-call Transformer,STIDE n = 6,0.026,14/1,0.0010,-0.001,9/6,0.6072,-0.044,7/8,1.0000
+Next-call Transformer,LogReg Held-out,0.039,11/4,0.1185,0.065,11/4,0.1185,0.269,14/1,0.0010
+Next-call LSTM (rescored),Next-call LSTM,-0.001,0/1,1.0000,-0.000,0/1,1.0000,0.000,1/0,1.0000
+Next-call LSTM (rescored),LSTM Held-out,0.035,11/4,0.1185,0.051,13/2,0.0074,0.207,14/1,0.0010
+Next-call LSTM (rescored),LSTM Seen (all),-0.057,1/14,0.0010,-0.086,2/13,0.0074,-0.084,6/9,0.6072
+Next-call LSTM (rescored),STIDE n = 6,0.026,13/2,0.0074,0.001,10/5,0.3018,-0.043,7/8,1.0000
+Next-call LSTM (rescored),LogReg Held-out,0.039,11/4,0.1185,0.068,11/4,0.1185,0.270,14/1,0.0010
+Next-call Transformer (rescored),Next-call Transformer,-0.002,0/3,0.2500,0.000,2/1,1.0000,-0.002,1/2,1.0000
+Next-call Transformer (rescored),Transformer Held-out,0.058,11/4,0.1185,0.084,13/2,0.0074,0.206,14/1,0.0010
+Next-call Transformer (rescored),Transformer Seen (all),-0.041,4/11,0.1185,-0.059,2/13,0.0074,-0.047,6/9,0.6072
+Next-call Transformer (rescored),STIDE n = 6,0.024,13/2,0.0074,-0.001,10/5,0.3018,-0.046,7/8,1.0000
+Next-call Transformer (rescored),LogReg Held-out,0.037,11/4,0.1185,0.066,11/4,0.1185,0.267,14/1,0.0010
