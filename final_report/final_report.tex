@@ -479,6 +479,13 @@ Some results were unexpected. CouchDB (CVE-2017-12635\_6) scores 0.944 in every 
 \paragraph{Analysis.} Only the Transformer's learning rate was tuned, on a reduced sample. Sign tests over 15 targets have limited power and we do not correct for multiple comparisons. The two next-call follow-ups (longer training and rescoring) were run after seeing the first next-call results.
 
 
+\section{Conclusion}
+\label{sec:conclusion}
+
+We explored how well LSTM and Transformer based detectors can transfer to novel attacks. Neither had strong transfer capability. Transitioning from Seen (all) to Held-out led to a drop in mean AUROC for the LSTM model from 0.716 to 0.624 and for the Transformer model from 0.698 to 0.600. As Seen and Seen (all) performed similarly, the degradation in transfer performance is largely attributable to a lack of training data representative of the Held-out scenario. Models demonstrated strongest transfer properties for attack scenarios whose system-call usage differed from benign behaviour. There was a high correlation between total variation distance and held-out AUROC (Spearman's $\rho=0.93$ for LSTMs and \(0.84\) for Transformers) implying a close relationship between system call usage and transfer capability. Neither model type was consistently superior and there was also limited impact of window size on transfer performance.
+
+For novel attacks, STIDE had similar AUROC performance to both neural network models, with no statistically significant differences in AUROC. However, the AUPRC difference between STIDE and the Transformer was statistically significant ($p = 0.035$). Whilst next call models had the best held-out AUROC (LSTM; 0.660, Transformer; 0.659), their performance was only slightly better than STIDE. Optimising a decision boundary based solely on benign behaviour improved held-out F1 scores (LSTM; 0.076 to 0.152 and Transformer; 0.073 to 0.160). This greatly decreased the quantity of undetected targets. Taken together, these results suggest that a detector's performance against seen attacks may provide an inflated assessment of its utility for novel attacks. Further research into the influence of various training seeds, system call argument data and additional data sources beyond those within controlled containers should be undertaken (for further information, refer to Limitations).
+
 \section{Ethical Considerations}
 \label{sec:ethics}
 
