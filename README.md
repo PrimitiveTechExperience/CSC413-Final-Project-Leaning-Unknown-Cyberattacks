@@ -1,5 +1,8 @@
 # Beyond Known Attacks: Can Deep Learning Models Detect Previously Unknown Cyberattacks?
 
+> **Rough draft.** Wording will change before submission; the numbers come from
+> [results_summary/results.md](results_summary/results.md).
+
 CSC413 final project. Ryan H. Lin, Sebastian Sperneac, Arman Hovhannisyan,
 Evan Tao (University of Toronto Mississauga).
 
@@ -54,6 +57,16 @@ uses the same pool of training data as Held-out, plus the target's attacks.
    per-target difference is significant. The deep models do beat the logistic
    regression once the attack is in training (Seen (all): 0.716 / 0.698
    against 0.635).
+7. **Changing the training objective beats the baselines.** The same LSTM and
+   Transformer, trained only on the target's benign recordings to predict each
+   next system call and scored by how surprised they are, reach held-out AUROC
+   0.660 / 0.659. They beat STIDE on 14 of 15 targets (p = 0.001), with
+   similar F1 (0.28 against 0.33, no significant difference), and the
+   Transformer beats its own held-out classifier (12 of 15, p = 0.035), but
+   they are still below Seen (all). Training longer or rescoring windows by
+   their most surprising calls did not improve them further. Setting τ from the target's benign
+   windows instead of other scenarios' attacks also roughly doubles the
+   held-out classifiers' F1 (0.08 → 0.15–0.16) without changing their AUROC.
 
 ![Test AUROC per target scenario](figures/auroc_by_scenario.png)
 
@@ -67,8 +80,8 @@ uses the same pool of training data as Held-out, plus the target's attacks.
 - [Interpretation](#interpretation)
 - [Limitations](#limitations)
 - [Ethical considerations](#ethical-considerations)
+- [Conclusion](#conclusion)
 - [Repository layout and reproduction](#repository-layout-and-reproduction)
-- [Authors](#authors)
 
 Supplementary documentation: [docs/reproduction.md](docs/reproduction.md)
 (data, pilot, full grid, analysis scripts) and [docs/gpu_setup.md](docs/gpu_setup.md)
@@ -187,6 +200,17 @@ flowchart LR
 | Sequence encoder | 264,192 | 264,960 | LSTM: 2 layers × 4 gates × (128 × (128 + 128) + 2 × 128 biases) = 2 × 132,096. Transformer: 2 layers × (attention in/out projections 66,048 + feed-forward 128→256→128 65,920 + two LayerNorms 512) = 2 × 132,480 |
 | Output head | 129 | 129 | 128 weights + 1 bias |
 | **Total** | **279,553** | **280,321** | single-scenario runs: 266k–275k (smaller vocabularies) |
+
+**Next-call variants** (see [Improving held-out detection](#improving-held-out-detection)).
+The same two encoders, with the same sizes, are also trained as language models
+over system calls. The input is shifted right by one position (a start token
+comes first), the LSTM runs left to right and the Transformer uses a causal
+mask, so the prediction at position t sees only calls 0 … t−1. A linear head
+outputs a distribution over the target's benign vocabulary (15–64 calls), and
+a window's anomaly score is its mean negative log-likelihood per call. Calls that
+never occur in the target's benign training windows map to `<unk>`, which the
+model never predicts, so they raise the score. These models have 268k–282k
+parameters.
 
 ## Training and hyperparameters
 
@@ -416,6 +440,110 @@ AUROC (on 13–14 of 15 targets, p ≤ 0.007).
 All baseline tables (including AUPRC per target and every sign test) are in
 [results_summary/results.md](results_summary/results.md).
 
+### Improving held-out detection
+
+The baselines point to two separate problems with the held-out classifiers:
+the threshold (τ tuned on other scenarios' attacks sits too high) and the
+ranking itself (no better than counting calls). We tried one fix for each.
+Neither uses the target's attacks or its test data.
+
+**1. Threshold from benign data (no retraining).** In the Held-out condition
+the target's benign *validation* recordings are unused, so we can rescore the
+existing held-out models on them and set τ to the lowest score that keeps
+their false-positive rate at or below 1%, the same rule STIDE uses
+([scripts/benign_threshold.py](scripts/benign_threshold.py)). Each run's
+recomputed test scores were checked against its saved predictions.
+
+**2. Next-call prediction.** The LSTM and Transformer are retrained on the
+target's benign training windows only, to predict each next call (see
+[Models](#models)), with the classifiers' optimizer, batch size, learning
+rates, epoch limit and early stopping unchanged, and τ set as in fix 1
+([scripts/run_nextcall.py](scripts/run_nextcall.py)). Like STIDE they never
+see an attack, and they use less data than the Held-out classifiers (no other
+scenarios). The 30 runs took about 6.5 GPU-hours.
+
+| Method (Held-out) | AUROC | AUPRC | F1 | Precision | Recall | FPR | Targets with no detections |
+|---|---|---|---|---|---|---|---|
+| LSTM classifier | 0.624 | 0.263 | 0.076 | | | 0.002 | 8 |
+| Transformer classifier | 0.600 | 0.228 | 0.073 | | | 0.002 | 7 |
+| LSTM classifier, benign τ | 0.624 | 0.263 | 0.152 | 0.336 | 0.121 | 0.009 | 0 |
+| Transformer classifier, benign τ | 0.600 | 0.228 | 0.160 | 0.268 | 0.134 | 0.010 | 1 |
+| STIDE n = 6 | 0.633 | 0.313 | 0.326 | 0.572 | 0.272 | 0.007 | 0 |
+| **Next-call LSTM** | **0.660** | **0.314** | 0.282 | 0.378 | 0.249 | 0.011 | 0 |
+| **Next-call Transformer** | **0.659** | **0.312** | 0.281 | 0.369 | 0.250 | 0.011 | 0 |
+
+![Next-call models vs the held-out classifiers and STIDE](figures/nextcall_vs_held_out.png)
+
+Paired by target (next-call model − comparison):
+
+| Compared with | Next-call LSTM, AUROC | Next-call Transformer, AUROC | AUPRC (LSTM / Transformer) | F1 (LSTM / Transformer) |
+|---|---|---|---|---|
+| Same-architecture classifier, Held-out | +0.036 (11 of 15, p = 0.12) | +0.060 (12 of 15, p = 0.035) | +0.051 / +0.084 (13 of 15, p = 0.007) | +0.207 / +0.208 (14 of 15, p = 0.001) |
+| STIDE n = 6 | +0.027 (14 of 15, p = 0.001) | +0.026 (14 of 15, p = 0.001) | +0.001 / −0.001 (p ≥ 0.30) | −0.043 / −0.044 (7 of 15, p = 1.0) |
+| LogReg, Held-out | +0.040 (11 of 15, p = 0.12) | +0.039 (11 of 15, p = 0.12) | +0.068 / +0.065 (11 of 15, p = 0.12) | +0.270 / +0.269 (14 of 15, p = 0.001) |
+| Same-architecture classifier, Seen (all) | −0.056 (1 of 15, p = 0.001) | −0.039 (4 of 15, p = 0.12) | −0.086 / −0.059 (2 of 15, p = 0.007) | −0.084 / −0.045 (6–7 of 15, p ≥ 0.61) |
+
+The F1 comparisons with the classifiers and LogReg also reflect the different
+threshold rule (benign 1% FPR against F1 on other scenarios' attacks); the
+comparison with STIDE uses the same rule.
+
+- **The benign threshold fixes most of the "no detections" problem but not
+  the ranking.** Every held-out target except one now gets some detections,
+  at about the intended 1% false-positive rate, and F1 doubles. The largest
+  gains are where the ranking was already good but τ was too high:
+  CVE-2012-2122 with the Transformer (F1 0.004 → 0.806) and CVE-2017-7529
+  with the LSTM (0.000 → 0.601). F1 stays well below STIDE's, because AUROC
+  does not change.
+- **Next-call prediction is the best held-out detector we have.** It beats
+  STIDE, which uses the same benign data, on 14 of 15 targets, though by small
+  margins (mean +0.026; it is also above STIDE n = 10's 0.644). The largest
+  per-target gains are where STIDE already did well and the classifiers did
+  not: CVE-2017-7529 (0.966–0.968 against 0.575–0.888 for the classifiers)
+  and CVE-2020-23839 (0.881–0.891, above STIDE's 0.826 even at n = 10), the
+  target where call order matters.
+- **The LSTM and Transformer behave the same as next-call models** (mean
+  AUROC 0.660 vs 0.659, per-target differences of at most 0.010), so the
+  architecture gap in the CVE-2017-7529 classifiers came from what they
+  learned from the other scenarios, not from the encoder.
+- **Still little help on the hard targets.** The ten targets where every
+  method is near chance stay near chance (0.49–0.62), and CVE-2018-3760 drops
+  just below 0.5. Seen (all) is still clearly better: knowing the attack beats any
+  benign-only model we tried.
+- **F1 is similar to STIDE's** (0.28 against 0.33; next-call higher on 7 of
+  15 targets, p = 1.0). STIDE is clearly ahead on CWE-89-SQL-injection,
+  ZipSlip, CVE-2014-0160 and CVE-2020-23839, where its n-gram score puts more
+  attack windows above the 1% benign cut.
+
+We also tried two follow-ups after seeing these results. Neither changed the
+conclusions above.
+
+**Training length.** 12 of 15 LSTM and 11 of 15 Transformer next-call runs
+had their best validation loss at the 20-epoch limit. We retrained the
+Transformer with up to 40 epochs (same patience) and stopped after 13 of 15
+targets: validation loss kept falling (best epochs 36–40), but test AUROC
+changed by +0.001 on average (10 targets up, 3 down, all within 0.008). Better
+next-call prediction did not mean better detection.
+
+**Window scores that weight surprising calls more**
+([scripts/rescore_nextcall.py](scripts/rescore_nextcall.py)). The mean NLL
+can hide a few unusual calls in a long window, so we rescored the saved models
+(no retraining) with five rules fixed in advance: mean NLL, mean NLL of the
+worst 10% of calls, the single worst call, and the fraction of calls that were
+not the model's top 1 or top 3 prediction. To keep the choice independent of
+each target's test labels, each target used the rule with the best mean AUROC
+on the other 14 targets. That picked the mean for 14 (LSTM) and 12
+(Transformer) of the 15 targets, so the rescored models are the same as the
+originals (AUROC 0.659 / 0.658). Mean AUROC per rule:
+
+| Rule | mean | worst 10% | worst call | top-1 miss | top-3 miss |
+|---|---|---|---|---|---|
+| Next-call LSTM | 0.660 | 0.659 | 0.652 | 0.651 | 0.641 |
+| Next-call Transformer | 0.659 | 0.659 | 0.652 | 0.647 | 0.640 |
+
+The worst-call rule has a higher mean F1 (0.33 for both models, against 0.28
+for the mean and 0.33 for STIDE), but we only saw this on the test set after
+choosing rules by AUROC, so we do not count it as a result.
+
 ### Window length
 
 ![Mean AUROC by window length](figures/auroc_by_length.png)
@@ -436,7 +564,9 @@ from 50 to 100 calls) and not at all when it was held out.
 
 Held-out errors are almost all false negatives: τ, tuned on the other
 scenarios' attacks, sits around 0.89–0.95, and unseen attack windows rarely
-score that high. The single-scenario Seen runs have the most false alarms,
+score that high (setting τ from the target's benign windows instead
+removes most of these misses; see
+[Improving held-out detection](#improving-held-out-detection)). The single-scenario Seen runs have the most false alarms,
 mostly in Juice-Shop (FPR 0.54–0.70) and CVE-2019-5418 (0.28–0.44), where the
 small validation sets give an unstable threshold.
 
@@ -513,6 +643,18 @@ The one target where STIDE improves strongly with longer n-grams
 (CVE-2020-23839, 0.64 → 0.83 from n = 3 to 10) is a case where call *order*
 does carry signal that the held-out models do not pick up.
 
+The next-call models show that deep sequence models *can* use that signal
+on unseen attacks, if they are trained for it. Learning to predict the
+target's normal call sequence, with no attacks at all, beats both supervised
+training on 14 other scenarios' attacks and STIDE's exact n-gram matching,
+and the gain is largest on CVE-2020-23839, the target where order matters. So
+the held-out classifiers' weakness is partly the objective: a classifier
+trained to separate known attacks from benign windows learns features of
+those attacks, which mostly do not carry over. Modelling normal behaviour
+does better on unseen attacks, but the improvement is modest (about +0.03
+AUROC over STIDE) and it does not reach the supervised models' accuracy on
+attacks they were trained on.
+
 **Unexpected results.**
 
 - **CVE-2017-12635_6 (CouchDB) scores 0.944 in every condition**, with nearly
@@ -581,6 +723,28 @@ recordings. Where our analysis describes why attacks go undetected, we report
 aggregate behaviour (for example, call-frequency similarity) rather than
 instructions for evading detection.
 
+## Conclusion
+
+We tested whether LSTM- and Transformer-based system-call detectors can detect
+attacks they were not trained on. Mostly, they cannot. Withholding the target's
+attacks from training (Seen (all) to Held-out) lowered mean AUROC from 0.716 to
+0.624 for the LSTM and from 0.698 to 0.600 for the Transformer. Because Seen and
+Seen (all) performed almost identically, this drop comes from missing the
+target's own attack examples rather than from less or less diverse training
+data. Transfer occurred mainly for attacks whose system-call usage differs
+clearly from benign behaviour (Spearman's ρ between call-frequency distance and
+held-out AUROC: 0.93 for the LSTM, 0.84 for the Transformer).
+
+On unseen attacks the supervised models were no better than a logistic
+regression on call counts (0.620) or STIDE (0.633). Setting the threshold from
+the target's benign data roughly doubled held-out F1, and retraining the same
+architectures on benign data only, to predict the next system call, gave the
+best held-out AUROC (0.660 / 0.659), higher than STIDE on 14 of 15 targets
+(p = 0.001), although the margin was small and still below Seen (all).
+Performance on seen attacks therefore overstates a detector's usefulness
+against novel ones. Future work: multiple random seeds, system-call arguments,
+and data from outside controlled container environments.
+
 ## Repository layout and reproduction
 
 ```
@@ -594,8 +758,10 @@ src/lidds_gen/
     vocab.py                vocabulary from training windows only, <pad>=0, <unk>=1
     experiment.py           assemble encoded train/val/test for one run, with window caps
     report.py               dataset summaries and recording manifests
-  models/                   LSTMClassifier, TransformerClassifier (both return logits)
-  training/                 dataset/collate, class-weighted BCE, early stopping, checkpoints
+  models/                   LSTMClassifier, TransformerClassifier (both return logits);
+                            nextcall.py: next-call LSTM / Transformer (causal)
+  training/                 dataset/collate, class-weighted BCE, early stopping, checkpoints;
+                            nextcall.py: next-call training and window scoring
   evaluation/metrics.py     threshold selection (validation only), F1/AUROC/AUPRC/FPR, per length
 scripts/
   prepare_data.py           raw dataset -> processed per-scenario caches
@@ -608,6 +774,9 @@ scripts/
   variance_check.py         run-to-run variance from the distinct Seen (all) models
   run_stide.py              STIDE n-gram baseline on the same test windows
   run_logreg.py             bag-of-calls logistic regression baseline
+  benign_threshold.py       re-threshold held-out models at 1% benign FPR on the target
+  run_nextcall.py           benign-only next-call LSTM / Transformer per target
+  rescore_nextcall.py       alternative window scores for the saved next-call models
   summarize_data.py, configure_storage.py, extract_scenarios.py, benchmark_gpu.py
 tests/                      unit tests on synthetic recordings (pytest)
 docs/                       reproduction and GPU setup guides
@@ -632,32 +801,3 @@ python scripts/analyze_results.py --results-root results
 Any config value can be overridden with `--set dotted.key=value`. The dataset,
 processed caches, results and checkpoints are git-ignored; only summarized
 results are committed.
-
-## Authors
-
-**Ryan Lin.** Writing: Background and Past Literature, and Data (including the
-scenario table); Limitations. Code: data pipeline: parsing LID-DS-2021
-recordings, filtering entry events and warm-up calls, splitting recordings into
-per-thread streams, the stratified 70/15/15 recording-level re-split, and
-generating the 50/100/200-call windows and labels. Maintains the GitHub
-repository and reviews pull requests for the data pipeline.
-
-**Sebastian Sperneac.** Writing: Introduction, Modelling (including the model
-figure), and Ethical Considerations; Results. Code: LSTM and Transformer
-classifiers, the shared training loop with class-weighted BCE, and threshold (τ)
-selection on validation data. Reviews pull requests for model and training code.
-
-**Arman Hovhannisyan.** Writing: Abstract; Conclusion. Code: experiment runner
-for the seen-attack and held-out-attack settings across all 15 scenarios and
-three window lengths, including fixed seeds and logging of each run's
-configuration.
-
-**Evan Tao.** Writing: Discussion, and the dataset statistics table. Code:
-evaluation scripts (metrics on test windows, seen vs. held-out performance gap
-per scenario, proportion of malicious windows at each length), plus the result
-tables and plots. Handles communication with the course staff.
-
-The team meets weekly on Tuesdays at 9:00 PM over a video call to review
-progress and assign tasks. All code is version-controlled on GitHub; each
-component is developed on its own branch and merged after review by a second
-team member.
