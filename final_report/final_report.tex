@@ -176,7 +176,7 @@ where the class weights $w_c = N/(2N_c)$ are computed from the training counts $
 \subsection{Experimental conditions}
 \label{model:conditions}
 
-Each of the 15 scenarios serves in turn as the \emph{target}, under the three conditions defined in Section~\ref{introduction}, all tested on the same windows of the target. The threshold $\tau$ is chosen on the validation recordings the condition may use: the target's (Seen), all 15 scenarios' (Seen (all)) or the other 14 scenarios' (Held-out). With two models, three conditions and 15 targets there are 90 configurations. Seen and Held-out need a separate model per target (60 models), while Seen (all)'s training and validation data are the same for every target, so it is trained once per architecture and that model is evaluated on all 15 targets. Three LSTM Seen (all) models exist from earlier runs and serve as a variance check (Section~\ref{res:gap}).
+Each of the 15 scenarios serves in turn as the \emph{target}, under the three conditions defined in Section~\ref{introduction}, all tested on the same windows of the target. The threshold $\tau$ is chosen on the validation recordings the condition may use: the target's (Seen), all 15 scenarios' (Seen (all)) or the other 14 scenarios' (Held-out). With two models, three conditions and 15 targets there are 90 configurations. Seen and Held-out need a separate model per target (60 models), while Seen (all)'s training and validation data are the same for every target, so it is trained once per architecture and that model is evaluated on all 15 targets. Three LSTM Seen (all) models exist from resumed earlier runs and serve as a variance check (Section~\ref{res:gap}).
 
 \subsection{Baselines}
 \label{model:baselines}
@@ -191,7 +191,7 @@ We compare against two non-deep baselines on the same test windows. A \textbf{ba
 \begin{equation}
 s(X_i) = -\frac{1}{L_i}\sum_{t=1}^{L_i}\log P_\theta(s_{i,t}\mid s_{i,1},\ldots,s_{i,t-1}).
 \end{equation}
-Calls never seen in the target's benign training windows map to an unknown token that is in the output softmax but never a training target, so its probability is small but non-zero and an unseen call adds a large but finite negative log-likelihood (no clipping). The optimizer, batch size, learning rates, epoch limit and early stopping are the classifiers', and $\tau$ is set as above. The 30 runs took about 6.5 GPU-hours.
+Calls never seen in the target's benign training windows map to an unknown token that is in the output softmax but never a training target, so its probability is small but non-zero and an unseen call adds a large but finite negative log-likelihood (no clipping). The optimizer, batch size, learning rates, epoch limit and early stopping are the classifiers', and $\tau$ is set as above. The 30 runs took about 6.5 GPU-hours. Most next-call runs had their best validation loss at the 20-epoch limit, but retraining the Transformer for up to 40 epochs changed test AUROC by only $+0.001$ on average.
 
 \subsection{Evaluation}
 \label{model:eval}
@@ -207,28 +207,11 @@ On each target's test windows we report AUROC (our main metric, independent of $
 
 Table~\ref{tab:overall} shows that withholding an attack costs most of the detection: compared with Seen (all), held-out AUROC is lower for 14 of 15 targets with the LSTM and all 15 with the Transformer (mean gap 0.092 and 0.099, sign test $p \le 0.001$). Seen and Seen (all) score alike ($p = 0.30$), suggesting that most of the gap reflects access to the target's own attacks rather than training on one scenario versus all 15. At the validation-chosen threshold, mean F1 falls from 0.33--0.40 to under 0.08, and 8 (LSTM) and 7 (Transformer) held-out targets have no detections at all. These errors are almost all false negatives: the threshold, tuned on the other scenarios' attacks, sits at 0.89--0.95, and attack windows from an unseen scenario rarely score that high.
 
-Held-out AUROC stays high for the password brute force (0.84--0.86), the MySQL authentication bypass CVE-2012-2122 (0.84--0.85), CouchDB (CVE-2017-12635\_6, 0.94) and, with the LSTM only, the nginx overflow CVE-2017-7529 (0.89). Every other target is within 0.08 of chance.
+Held-out AUROC stays high for the password brute force (0.84--0.86), the MySQL authentication bypass CVE-2012-2122 (0.84--0.85), CouchDB (CVE-2017-12635\_6, 0.94) and, with the LSTM only, the nginx overflow CVE-2017-7529 (0.89). Every other target is within 0.08 of chance (per-target AUROC in Appendix~\ref{app:per-target}). CouchDB is not real transfer: 91\% of its malicious calls are \texttt{close}, so every method and condition, including the baselines, scores 0.944 on it, and without it the held-out means fall to 0.601 (LSTM) and 0.575 (Transformer). The single-scenario Seen runs have the most false alarms, mostly on Juice-Shop (FPR 0.54--0.70) and CVE-2019-5418 (0.28--0.44), where small validation sets give an unstable $\tau$.
 
-As a check on run-to-run variation, three LSTM Seen (all) models trained on identical data differ by 0.009 AUROC per target on average and by at most 0.022, roughly a tenth of the Seen (all) -- Held-out gap.
+As a check on run-to-run variation, three LSTM Seen (all) models trained on identical data differ by 0.009 AUROC per target on average and by at most 0.022, roughly a tenth of the Seen (all) -- Held-out gap. They differ only because some runs resumed from a checkpoint, not by seed, so this is likely a lower bound on seed-to-seed variation.
 
-Table~\ref{tab:examples} shows two typical cases. The CVE-2012-2122 window is assigned a predicted probability of 1.000 once the attack is seen; held out, the Transformer still flags it, while the LSTM scores it near zero. The brute-force window is missed by both held-out models even though the seen models score it at 1.000.
-
-\begin{table}[!tb]
-  \centering
-  \caption{Example test windows and their predicted $P(\text{malicious})$; * marks windows flagged at the run's $\tau$. More examples for every target are in \texttt{results\_summary/examples.md}.}
-  \label{tab:examples}
-  \scriptsize
-  \begin{tabular}{p{0.44\linewidth}lcccc}
-    \toprule
-    & & \multicolumn{2}{c}{LSTM} & \multicolumn{2}{c}{Transformer} \\
-    \cmidrule(lr){3-4}\cmidrule(lr){5-6}
-    Target and window (start) & Label & Seen (all) & Held-out & Seen (all) & Held-out \\
-    \midrule
-    CVE-2012-2122, 34 calls: \texttt{set\_robust\_list setsockopt$\times$2 getpeername setsockopt write read fcntl \ldots{} shutdown close madvise exit} (twice) & mal. & 1.000* & 0.039 & 1.000* & 0.978* \\
-    Bruteforce\_CWE-307, 100 calls: \texttt{writev shutdown close read semop epoll\_wait accept \ldots} & mal. & 1.000* & 0.215 & 1.000* & 0.153 \\
-    \bottomrule
-  \end{tabular}
-\end{table}
+Example test windows with their predicted probabilities are in Appendix~\ref{app:examples}.
 
 \begin{table}[!tb]
   \centering
@@ -290,9 +273,9 @@ STIDE, which only sees the target's benign recordings, matches the held-out clas
 \subsection{Improving held-out detection}
 \label{res:improvements}
 
-Setting the threshold from the target's benign data roughly doubles held-out F1 (LSTM 0.076 to 0.152, Transformer 0.073 to 0.160) at close to the intended 1\% false-positive rate, and the number of targets with no detections falls from 8 and 7 to 0 and 1. AUROC does not change, so F1 stays well below STIDE's.
+Setting the threshold from the target's benign data roughly doubles held-out F1 (LSTM 0.076 to 0.152, Transformer 0.073 to 0.160) at close to the intended 1\% false-positive rate, and the number of targets with no detections falls from 8 and 7 to 0 and 1. AUROC does not change, so F1 stays well below STIDE's. In deployment, $\tau$ should therefore come from the protected host's normal activity, not from known attacks.
 
-The next-call models achieve the highest held-out AUROC of all methods (Table~\ref{tab:baselines}). Their mean AUROC of 0.660 (LSTM) and 0.659 (Transformer) is higher than STIDE $n = 6$ on 14 of 15 targets ($p = 0.001$), although the margin is small (about +0.03 over $n = 6$), and slightly above STIDE $n = 10$ on average (0.644). The largest gains are on CVE-2017-7529 (0.966--0.968 against 0.575--0.888 for the classifiers) and CVE-2020-23839 (0.881--0.891, above STIDE even at $n = 10$). As next-call models the LSTM and Transformer agree within 0.010 per target, so the classifiers' large gap on CVE-2017-7529 came from what they learned from the other scenarios rather than from the encoder. The ten hard targets stay near chance (0.49--0.62), and Seen (all) remains clearly better.
+The next-call models achieve the highest held-out AUROC of all methods (Table~\ref{tab:baselines}; paired comparisons in Table~\ref{tab:nextcall}). Their mean AUROC of 0.660 (LSTM) and 0.659 (Transformer) is higher than STIDE $n = 6$ on 14 of 15 targets ($p = 0.001$), although the margin is small (about +0.03 over $n = 6$), and slightly above STIDE $n = 10$ on average (0.644). The largest gains are on CVE-2017-7529 (0.966--0.968 against 0.575--0.888 for the classifiers) and CVE-2020-23839 (0.881--0.891, above STIDE even at $n = 10$). As next-call models the LSTM and Transformer agree within 0.010 per target, so the classifiers' large gap on CVE-2017-7529 came from what they learned from the other scenarios rather than from the encoder. The ten hard targets stay near chance (0.49--0.62), and Seen (all) remains clearly better.
 
 \section{Discussion}
 \label{sec:discussion}
@@ -317,7 +300,7 @@ The next-call models achieve the highest held-out AUROC of all methods (Table~\r
 \section{Ethical Considerations}
 \label{sec:ethics}
 
-Our detectors make errors in both directions. False positives could flag legitimate activity as malicious and disrupt services if automated responses were triggered, and false negatives, which dominate for unseen attacks in our results, leave attacks undetected. Model outputs should therefore only prompt further investigation, never serve as evidence that an attack occurred or that a host is safe. System-call logs can contain sensitive information such as process identifiers, file paths and application inputs. We used only the public LID-DS-2021 dataset and only system-call names. Finally, the work is dual-use: knowing which attacks evade detection can help defenders but also attackers, so we report aggregate behaviour, such as call-frequency similarity, rather than instructions for evading detection.
+Our detectors make errors in both directions. False positives could flag legitimate activity as malicious and disrupt services if automated responses were triggered, and false negatives, which dominate for unseen attacks in our results, leave attacks undetected. Because accuracy on seen attacks overstates protection against new ones, an organization that deploys such a detector on the strength of benchmark results could wrongly relax other defences. Model outputs should therefore only prompt further investigation, never serve as evidence that an attack occurred or that a host is safe. System-call logs can contain sensitive information such as process identifiers, file paths and application inputs. We used only the public LID-DS-2021 dataset and only system-call names. Finally, the work is dual-use: knowing which attacks evade detection can help defenders but also attackers, so we report aggregate behaviour, such as call-frequency similarity, rather than instructions for evading detection.
 
 
 \section{Conclusion}
@@ -330,6 +313,125 @@ We explored how well LSTM- and Transformer-based detectors can transfer to novel
 \bibliography{references}
 
 \newpage
+\appendix
+\section{Per-target results}
+\label{app:per-target}
+
+Table~\ref{tab:auroc_per_target} and Figure~\ref{fig:auroc_by_scenario} give test AUROC per target and condition for the two classifiers, Table~\ref{tab:heldout_per_target} gives held-out AUROC per target for every method, and Table~\ref{tab:nextcall} gives the paired comparisons of the next-call models. All numbers are generated by \texttt{scripts/analyze\_results.py} into \texttt{results\_summary/} in the repository.
+
+\begin{table}[h]
+  \centering
+  \caption{Test AUROC per target and condition.}
+  \label{tab:auroc_per_target}
+  \small
+  \begin{tabular}{lcccccc}
+    \toprule
+    & \multicolumn{3}{c}{LSTM} & \multicolumn{3}{c}{Transformer} \\
+    \cmidrule(lr){2-4}\cmidrule(lr){5-7}
+    Target & Seen & Seen (all) & Held-out & Seen & Seen (all) & Held-out \\
+    \midrule
+    Bruteforce\_CWE-307  & 0.891 & 0.903 & 0.856 & 0.900 & 0.900 & 0.837 \\
+    CVE-2012-2122        & 0.943 & 0.938 & 0.839 & 0.949 & 0.937 & 0.849 \\
+    CVE-2014-0160        & 0.672 & 0.681 & 0.511 & 0.719 & 0.655 & 0.520 \\
+    CVE-2017-7529        & 0.971 & 0.973 & 0.888 & 0.965 & 0.965 & 0.575 \\
+    CVE-2018-3760        & 0.643 & 0.642 & 0.558 & 0.615 & 0.624 & 0.555 \\
+    CVE-2019-5418        & 0.598 & 0.577 & 0.516 & 0.561 & 0.527 & 0.490 \\
+    CVE-2020-9484        & 0.543 & 0.555 & 0.552 & 0.594 & 0.549 & 0.542 \\
+    CWE-89-SQL-injection & 0.770 & 0.772 & 0.545 & 0.764 & 0.744 & 0.572 \\
+    PHP\_CWE-434         & 0.623 & 0.616 & 0.558 & 0.612 & 0.581 & 0.543 \\
+    EPS\_CWE-434         & 0.515 & 0.519 & 0.494 & 0.505 & 0.500 & 0.494 \\
+    ZipSlip              & 0.545 & 0.563 & 0.499 & 0.540 & 0.525 & 0.504 \\
+    CVE-2017-12635\_6    & 0.944 & 0.944 & 0.944 & 0.943 & 0.944 & 0.944 \\
+    CVE-2020-13942       & 0.650 & 0.617 & 0.520 & 0.663 & 0.608 & 0.519 \\
+    CVE-2020-23839       & 0.940 & 0.942 & 0.579 & 0.925 & 0.911 & 0.558 \\
+    Juice-Shop           & 0.483 & 0.496 & 0.504 & 0.498 & 0.503 & 0.494 \\
+    \midrule
+    Mean                 & 0.715 & 0.716 & 0.624 & 0.717 & 0.698 & 0.600 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=\linewidth]{auroc_by_scenario.png}
+  \caption{Test AUROC per target scenario and condition.}
+  \label{fig:auroc_by_scenario}
+\end{figure}
+
+\begin{table}[h]
+  \centering
+  \caption{Held-out test AUROC per target: baselines, classifiers and next-call models.}
+  \label{tab:heldout_per_target}
+  \small
+  \resizebox{\linewidth}{!}{%
+  \begin{tabular}{lcccccc}
+    \toprule
+    Target & STIDE $n{=}6$ & STIDE $n{=}10$ & LogReg & LSTM & Transf. & Next-call LSTM / Transf. \\
+    \midrule
+    Bruteforce\_CWE-307  & 0.850 & 0.852 & 0.831 & 0.856 & 0.837 & 0.875 / 0.877 \\
+    CVE-2012-2122        & 0.838 & 0.837 & 0.858 & 0.839 & 0.849 & 0.847 / 0.846 \\
+    CVE-2014-0160        & 0.556 & 0.559 & 0.560 & 0.511 & 0.520 & 0.576 / 0.580 \\
+    CVE-2017-7529        & 0.959 & 0.960 & 0.887 & 0.888 & 0.575 & 0.968 / 0.966 \\
+    CVE-2018-3760        & 0.521 & 0.523 & 0.530 & 0.558 & 0.555 & 0.489 / 0.489 \\
+    CVE-2019-5418        & 0.497 & 0.485 & 0.532 & 0.516 & 0.490 & 0.503 / 0.505 \\
+    CVE-2020-9484        & 0.522 & 0.526 & 0.525 & 0.552 & 0.542 & 0.551 / 0.548 \\
+    CWE-89-SQL-injection & 0.557 & 0.562 & 0.519 & 0.545 & 0.572 & 0.619 / 0.617 \\
+    PHP\_CWE-434         & 0.534 & 0.536 & 0.502 & 0.558 & 0.543 & 0.569 / 0.569 \\
+    EPS\_CWE-434         & 0.506 & 0.507 & 0.501 & 0.494 & 0.494 & 0.514 / 0.516 \\
+    ZipSlip              & 0.531 & 0.539 & 0.491 & 0.499 & 0.504 & 0.537 / 0.535 \\
+    CVE-2017-12635\_6    & 0.944 & 0.944 & 0.944 & 0.944 & 0.944 & 0.944 / 0.944 \\
+    CVE-2020-13942       & 0.505 & 0.507 & 0.540 & 0.520 & 0.519 & 0.514 / 0.512 \\
+    CVE-2020-23839       & 0.681 & 0.826 & 0.585 & 0.579 & 0.558 & 0.891 / 0.881 \\
+    Juice-Shop           & 0.499 & 0.501 & 0.502 & 0.504 & 0.494 & 0.504 / 0.505 \\
+    \midrule
+    Mean                 & 0.633 & 0.644 & 0.620 & 0.624 & 0.600 & 0.660 / 0.659 \\
+    \bottomrule
+  \end{tabular}}
+\end{table}
+
+\begin{table}[h]
+  \centering
+  \caption{Mean paired differences, next-call LSTM / Transformer minus the comparison. In
+  parentheses: number of the 15 targets where the next-call model is higher, and the sign-test $p$.}
+  \label{tab:nextcall}
+  \small
+  \resizebox{\linewidth}{!}{%
+  \begin{tabular}{lccc}
+    \toprule
+    Next-call model vs. & AUROC & AUPRC & F1 \\
+    \midrule
+    Same-architecture classifier, Held-out & +0.036 / +0.060 (11 / 12; $p$ = 0.12 / 0.035) & +0.051 / +0.084 (13; $p$ = 0.007) & +0.207 / +0.208 (14; $p$ = 0.001) \\
+    STIDE $n = 6$                          & +0.027 / +0.026 (14; $p$ = 0.001) & +0.001 / $-$0.001 ($p \ge 0.30$) & $-$0.043 / $-$0.044 (7; $p$ = 1.0) \\
+    LogReg, Held-out                       & +0.040 / +0.039 (11; $p$ = 0.12) & +0.068 / +0.065 (11; $p$ = 0.12) & +0.270 / +0.269 (14; $p$ = 0.001) \\
+    Same-architecture classifier, Seen (all) & $-$0.056 / $-$0.039 (1 / 4; $p$ = 0.001 / 0.12) & $-$0.086 / $-$0.059 (2; $p$ = 0.007) & $-$0.084 / $-$0.045 (6 / 7; $p \ge 0.61$) \\
+    \bottomrule
+  \end{tabular}}
+\end{table}
+
+\clearpage
+\section{Example windows}
+\label{app:examples}
+
+Table~\ref{tab:examples} shows two typical cases. The CVE-2012-2122 window is assigned a predicted probability of 1.000 once the attack is seen; held out, the Transformer still flags it, while the LSTM scores it near zero. The brute-force window is missed by both held-out models even though the seen models score it at 1.000.
+
+\begin{table}[h]
+  \centering
+  \caption{Example test windows and their predicted $P(\text{malicious})$; * marks windows flagged at the run's $\tau$. More examples for every target are in \texttt{results\_summary/examples.md}.}
+  \label{tab:examples}
+  \scriptsize
+  \begin{tabular}{p{0.44\linewidth}lcccc}
+    \toprule
+    & & \multicolumn{2}{c}{LSTM} & \multicolumn{2}{c}{Transformer} \\
+    \cmidrule(lr){3-4}\cmidrule(lr){5-6}
+    Target and window (start) & Label & Seen (all) & Held-out & Seen (all) & Held-out \\
+    \midrule
+    CVE-2012-2122, 34 calls: \texttt{set\_robust\_list setsockopt$\times$2 getpeername setsockopt write read fcntl \ldots{} shutdown close madvise exit} (twice) & mal. & 1.000* & 0.039 & 1.000* & 0.978* \\
+    Bruteforce\_CWE-307, 100 calls: \texttt{writev shutdown close read semop epoll\_wait accept \ldots} & mal. & 1.000* & 0.215 & 1.000* & 0.153 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\clearpage
 \input{checklist.tex}
 
 \end{document}
