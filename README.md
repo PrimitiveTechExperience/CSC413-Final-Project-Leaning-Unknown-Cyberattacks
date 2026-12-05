@@ -1,10 +1,9 @@
 # Beyond Known Attacks: Can Deep Learning Models Detect Previously Unknown Cyberattacks?
 
-> **Rough draft.** Wording will change before submission; the numbers come from
-> [results_summary/results.md](results_summary/results.md).
-
 CSC413 final project. Ryan H. Lin, Sebastian Sperneac, Arman Hovhannisyan,
-Evan Tao (University of Toronto Mississauga).
+Evan Tao (University of Toronto Mississauga). The paper is in
+[final_report/](final_report/); this README is a longer companion with every
+table and figure behind it.
 
 Host-based intrusion detection systems watch the system calls a program makes.
 Deep sequence models do well at telling benign from malicious call sequences,
@@ -27,8 +26,10 @@ conditions:
 
 All three conditions are tested on exactly the same windows of the target
 scenario, so the drop from Seen to Held-out measures how much of the detection
-depends on having seen that attack. Seen (all) is the cleanest comparison: it
-uses the same pool of training data as Held-out, plus the target's attacks.
+depends on having seen that attack. Seen (all) is the closest comparison: it
+uses the same pool of training data as Held-out, plus the target's attacks
+(training-set size and validation data still differ slightly; see
+[Limitations](#limitations)).
 
 ## Main findings
 
@@ -39,28 +40,34 @@ uses the same pool of training data as Held-out, plus the target's attacks.
    At the validation-chosen threshold the collapse is larger: mean F1 falls
    from 0.33–0.40 to under 0.08, and in 8 (LSTM) and 7 (Transformer) of the
    held-out targets the model flags no attack windows at all.
-2. **Seen and Seen (all) score almost the same**, so the gap comes from access to
-   the target's own attacks, not from training on one scenario versus all 15.
+2. **Seen and Seen (all) score almost the same** (p = 0.30), suggesting that
+   most of the gap reflects access to the target's own attacks rather than
+   training on one scenario versus all 15.
 3. **Transfer happens, but only for a few attacks.** Held-out AUROC stays high
    for the password brute force (0.84–0.86), the MySQL authentication bypass
    (0.84–0.85) and CouchDB (0.94), and for the nginx overflow with the LSTM
-   (0.89). For every other target it is within 0.08 of chance (0.5).
+   (0.89). For every other target it is within 0.08 of chance (0.5). CouchDB
+   is not real transfer (every method scores 0.944 on it), and without it the
+   held-out means fall to 0.601 (LSTM) and 0.575 (Transformer).
 4. **The LSTM and Transformer generalize about equally.** Neither is
    consistently better in the Seen or Held-out conditions; the LSTM is slightly
-   better in Seen (all) (14 of 15 targets, mean AUROC +0.018).
+   better in Seen (all) (14 of 15 targets, mean AUROC +0.018), but that is
+   about the size of the run-to-run variation.
 5. **More context does not help with unseen attacks.** Held-out AUROC is flat
    across 50-, 100- and 200-call windows (0.60–0.63).
 6. **On unseen attacks, the deep models are no better than simple
    baselines.** Held-out mean AUROC is 0.624 (LSTM) and 0.600 (Transformer),
    against 0.620 for a logistic regression on call counts trained the same way
    and 0.633 for STIDE, an anomaly detector that never sees any attack; no
-   per-target difference is significant. The deep models do beat the logistic
+   AUROC difference is significant, and STIDE has higher AUPRC (significantly
+   so against the Transformer, p = 0.035). The deep models do beat the logistic
    regression once the attack is in training (Seen (all): 0.716 / 0.698
    against 0.635).
-7. **Changing the training objective beats the baselines.** The same LSTM and
-   Transformer, trained only on the target's benign recordings to predict each
-   next system call and scored by how surprised they are, reach held-out AUROC
-   0.660 / 0.659. They beat STIDE on 14 of 15 targets (p = 0.001), with
+7. **Changing the training objective gives the best held-out AUROC.** The same
+   LSTM and Transformer, trained only on the target's benign recordings to
+   predict each next system call and scored by how surprised they are, reach
+   held-out AUROC 0.660 / 0.659. They beat STIDE on 14 of 15 targets
+   (p = 0.001), though only by about 0.03 AUROC, with similar AUPRC and
    similar F1 (0.28 against 0.33, no significant difference), and the
    Transformer beats its own held-out classifier (12 of 15, p = 0.035), but
    they are still below Seen (all). Training longer or rescoring windows by
@@ -208,9 +215,10 @@ comes first), the LSTM runs left to right and the Transformer uses a causal
 mask, so the prediction at position t sees only calls 0 … t−1. A linear head
 outputs a distribution over the target's benign vocabulary (15–64 calls), and
 a window's anomaly score is its mean negative log-likelihood per call. Calls that
-never occur in the target's benign training windows map to `<unk>`, which the
-model never predicts, so they raise the score. These models have 268k–282k
-parameters.
+never occur in the target's benign training windows map to `<unk>`, which is in
+the output softmax but never a training target, so its probability is small but
+non-zero and an unseen call adds a large but finite negative log-likelihood (no
+clipping). These models have 268k–282k parameters.
 
 ## Training and hyperparameters
 
@@ -300,8 +308,8 @@ targets where the first condition scores higher / lower; two-sided sign test.
 | Model | Metric | Seen − Held-out | Seen (all) − Held-out | Seen − Seen (all) |
 |---|---|---|---|---|
 | LSTM | AUROC | +0.091 (13/2, p = 0.007) | +0.092 (14/1, p = 0.001) | −0.000 (5/10, p = 0.30) |
-| LSTM | AUPRC | +0.132 (13/2, p = 0.007) | +0.137 (13/2, p = 0.007) | −0.006 (3/12, p = 0.04) |
-| LSTM | F1 | +0.323 (15/0, p < 0.001) | +0.290 (14/0, p < 0.001) | +0.032 (12/3, p = 0.04) |
+| LSTM | AUPRC | +0.132 (13/2, p = 0.007) | +0.137 (13/2, p = 0.007) | −0.006 (3/12, p = 0.035) |
+| LSTM | F1 | +0.323 (15/0, p < 0.001) | +0.290 (14/0, p < 0.001) | +0.032 (12/3, p = 0.035) |
 | Transformer | AUROC | +0.117 (14/1, p = 0.001) | +0.099 (15/0, p < 0.001) | +0.019 (10/5, p = 0.30) |
 | Transformer | AUPRC | +0.157 (13/2, p = 0.007) | +0.143 (14/1, p = 0.001) | +0.014 (10/5, p = 0.30) |
 | Transformer | F1 | +0.318 (15/0, p < 0.001) | +0.253 (13/0, p < 0.001) | +0.065 (15/0, p < 0.001) |
@@ -613,11 +621,12 @@ variation distance between their call-frequency distributions). Some examples
 held-out attacks much worse than seen ones, that is, to rely largely on the
 specific attacks in their training data. The results support this. AUROC drops
 for 14–15 of 15 targets when the target's attacks are withheld, and because Seen
-and Seen (all) score the same, the drop is caused by the missing attack
-examples rather than by a smaller or less diverse training set. Under a
-realistic deployment, where the threshold must be set from known attacks, the
-held-out models catch under 30% of malicious windows overall and none at all
-for 7–8 targets.
+and Seen (all) score alike, the drop is most consistent with losing the target's
+own attack examples, although training-set size and composition also differ
+(see [Limitations](#limitations)). On our data, the usual seen-attack protocol
+would report about 0.7 AUROC for detectors that are close to chance on most
+unseen attacks. With a threshold tuned on known attacks, the held-out models
+catch under 30% of malicious windows overall and none at all for 7–8 targets.
 
 The models are not purely memorizing, though. Held-out AUROC is clearly above
 chance for 3–4 targets, and those are exactly the attacks whose malicious
@@ -626,7 +635,11 @@ distance 0.886), Bruteforce (0.255), CVE-2017-7529 (0.248) and CVE-2012-2122
 (0.172). Across all 15 targets, TV distance and held-out AUROC have a Spearman
 rank correlation of 0.93 (LSTM) and 0.84 (Transformer). Where an attack looks
 like normal activity at the level of call frequencies (TV distance below 0.11
-for the other 11 targets), nothing transfers. This suggests that what carries
+for the other 11 targets), the held-out classifiers transfer almost nothing.
+Attacks that work through ordinary request handling, such as Heartbleed, or
+that differ from benign traffic mainly in their arguments, such as SQL
+injection and path traversal, are close to invisible with call names alone.
+This suggests that what carries
 over to unseen attacks is mostly *which calls occur and how often*, not their
 order. The logistic regression on call counts confirms it: held out, it
 matches both deep models (0.620 against 0.624 and 0.600, no significant
@@ -653,7 +666,11 @@ trained to separate known attacks from benign windows learns features of
 those attacks, which mostly do not carry over. Modelling normal behaviour
 does better on unseen attacks, but the improvement is modest (about +0.03
 AUROC over STIDE) and it does not reach the supervised models' accuracy on
-attacks they were trained on.
+attacks they were trained on. This agrees with earlier findings that
+supervised intrusion detectors generalize poorly beyond their training attacks
+(Sommer and Paxson, 2010; Layeghy et al., 2022). By contrast, we found no
+evidence that attention generalizes differently from recurrence, matching
+Fournier et al. (2023).
 
 **Unexpected results.**
 
@@ -679,71 +696,80 @@ attacks they were trained on.
 - **Held-out τ is very high (0.89–0.95)** because pooled validation data
   contains strongly separable attacks; the F1-optimal threshold therefore sits
   above the scores of harder, unseen attacks. Threshold choice, not only
-  ranking, is a major part of the generalization problem.
+  ranking, is a major part of the generalization problem. In deployment, τ
+  should come from the protected host's normal activity, not from known
+  attacks.
 
 ## Limitations
 
-- **One run per configuration.** We have no repeated seeds. The three LSTM
-  Seen (all) models differ by up to 0.022 AUROC on the same target, so
-  differences of that size should not be over-interpreted, and this is likely
-  a lower bound since those models are not independent seeds. Repeating the
-  Held-out runs with several seeds would give proper error bars.
-- **Window caps.** Each scenario contributes at most 100k training windows, so
-  the models see a sample of the larger scenarios.
-- **Label noise.** All calls after the first exploit timestamp in an attack
-  recording are labelled malicious, including benign background activity in
-  the same recording.
-- **Call names only.** Arguments, return values and timing are discarded. Some
-  attacks may only be visible in arguments (file paths, buffer contents).
-- **Held-out keeps the target's benign recordings in training.** This tests
-  transfer to an unknown attack on a *familiar* application, not on unfamiliar
-  software.
-- **Limited tuning.** Only the Transformer's learning rate was tuned, on a
-  reduced sample.
-- **One dataset.** LID-DS-2021 is recorded in a controlled container setup.
-  Detecting a held-out scenario from this dataset says little about real
-  zero-day attacks on production systems.
+- **What "unknown" means here.** Held-out keeps the target's benign recordings
+  in training, and all 15 scenarios were recorded with the same tooling in
+  containers, so a held-out attack runs against an application and environment
+  the model has already seen. Results say little about zero-day attacks or
+  noisier production hosts; testing on a second dataset or on applications
+  absent from training would measure this.
+- **Labels and input representation.** All calls after the first exploit
+  timestamp in an attack recording are labelled malicious, including benign
+  background activity in the same recording, which can make an attack easier or
+  harder to separate. The models see only call names, so attacks that differ
+  mainly in their arguments (file paths, buffer contents) are close to
+  invisible. Adding arguments or file paths as tokens, or labelling per thread,
+  would address both.
+- **Statistical power and scale.** Seen (all) is a closer control for access to
+  the target's attacks, but its training-set size and validation composition
+  still differ from Held-out. We have one run per configuration (the three
+  LSTM Seen (all) models differ by up to 0.022 AUROC, likely a lower bound on
+  seed-to-seed variation) and only about 18 attack recordings per test split,
+  windows from the same recording are correlated, we do not correct for
+  multiple comparisons, and the two next-call follow-ups were run after seeing
+  the first next-call results. Differences of about 0.02 AUROC or less and
+  p-values near 0.05 should not be over-interpreted; repeated seeds and
+  recording-level metrics would address this.
+- **Model size and tuning.** The models are small (about 280k parameters),
+  capped at 200-call windows, trained on a sample of at most 100k windows per
+  scenario, and only the Transformer's learning rate was tuned (on a reduced
+  sample). Larger models or pretraining on benign traces could change both the
+  absolute results and the LSTM–Transformer comparison.
 
 ## Ethical considerations
 
-The models can make mistakes in both directions. False positives could flag
+Our detectors make errors in both directions. False positives could flag
 legitimate activity and disrupt services if alerts triggered automatic
 responses, and false negatives (which dominate for unseen attacks in our
-results) leave attacks undetected. Model outputs should therefore only prompt
-further investigation, never serve as evidence that an attack occurred.
-
-Our results also show a risk of overconfidence: a detector with high accuracy on
-known attacks can miss most unknown ones, so seen-attack benchmarks alone
-overstate how well such systems protect against new vulnerabilities.
+results) leave attacks undetected. Because accuracy on seen attacks overstates
+protection against new ones, an organization that deploys such a detector on
+the strength of benchmark results could wrongly relax other defences. Model
+outputs should therefore only prompt further investigation, never serve as
+evidence that an attack occurred or that a host is safe.
 
 System-call recordings can contain sensitive data such as file paths,
 process identifiers and request contents. We use only the public LID-DS-2021
 dataset and only system-call names, and the repository contains no raw
-recordings. Where our analysis describes why attacks go undetected, we report
-aggregate behaviour (for example, call-frequency similarity) rather than
-instructions for evading detection.
+recordings. Finally, the work is dual-use: knowing which attacks evade
+detection can help defenders but also attackers, so we report aggregate
+behaviour (for example, call-frequency similarity) rather than instructions
+for evading detection.
 
 ## Conclusion
 
-We tested whether LSTM- and Transformer-based system-call detectors can detect
-attacks they were not trained on. Mostly, they cannot. Withholding the target's
-attacks from training (Seen (all) to Held-out) lowered mean AUROC from 0.716 to
-0.624 for the LSTM and from 0.698 to 0.600 for the Transformer. Because Seen and
-Seen (all) performed almost identically, this drop comes from missing the
-target's own attack examples rather than from less or less diverse training
-data. Transfer occurred mainly for attacks whose system-call usage differs
-clearly from benign behaviour (Spearman's ρ between call-frequency distance and
-held-out AUROC: 0.93 for the LSTM, 0.84 for the Transformer).
-
-On unseen attacks the supervised models were no better than a logistic
-regression on call counts (0.620) or STIDE (0.633). Setting the threshold from
-the target's benign data roughly doubled held-out F1, and retraining the same
-architectures on benign data only, to predict the next system call, gave the
-best held-out AUROC (0.660 / 0.659), higher than STIDE on 14 of 15 targets
-(p = 0.001), although the margin was small and still below Seen (all).
-Performance on seen attacks therefore overstates a detector's usefulness
-against novel ones. Future work: multiple random seeds, system-call arguments,
-and data from outside controlled container environments.
+We explored how well LSTM- and Transformer-based detectors can transfer to
+novel attacks. Transitioning from Seen (all) to Held-out led to a drop in mean
+AUROC for the LSTM model from 0.716 to 0.624 and for the Transformer model from
+0.698 to 0.600. As Seen and Seen (all) performed similarly, the degradation in
+transfer performance is largely attributable to the absence of the target's own
+attack examples from training. There was a high correlation between held-out
+AUROC and the total variation distance between malicious and benign call
+frequencies, implying a close relationship between system-call usage and
+transfer capability. Whilst next-call models had the best held-out AUROC (LSTM
+0.660, Transformer 0.659), their performance was only slightly better than
+STIDE. Setting the decision threshold from the target's benign validation data
+(1% false-positive rate) improved held-out F1 scores (LSTM 0.076 to 0.152,
+Transformer 0.073 to 0.160). Taken together, these results suggest that a
+detector's performance against seen attacks may provide an inflated assessment
+of its utility for novel attacks. Further research into the influence of
+multiple random seeds, system-call argument data and additional data sources
+beyond controlled containers should be undertaken (see
+[Limitations](#limitations)).
 
 ## Repository layout and reproduction
 
@@ -782,6 +808,7 @@ tests/                      unit tests on synthetic recordings (pytest)
 docs/                       reproduction and GPU setup guides
 results_summary/            result tables (Markdown + CSV) and prediction examples
 figures/                    plots used in this README and the report
+final_report/               LaTeX source and PDF of the final report (NeurIPS 2026 template)
 Proposal/                   LaTeX proposal (NeurIPS 2026 template)
 ```
 
