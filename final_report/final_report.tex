@@ -45,9 +45,9 @@ Deep learning intrusion detectors score well on benchmark attacks, but this may 
 \section{Introduction}
 \label{introduction}
 
-Host-based intrusion detection systems (HIDS) focus on individual machines, monitoring things such as the system calls made by running programs. Previous research has shown that looking at sequences of system calls can help distinguish normal system activity from unusual behaviour~\citep{forrest1996unm,hofmeyr1998stide}.
+Host-based intrusion detection systems (HIDS) focus on individual machines, monitoring things such as the system calls made by running programs. A system call is a request from a program to the operating system kernel, such as opening a file or sending data over a network socket, so the sequence of calls records how the program interacts with the system. Previous research has shown that looking at sequences of system calls can help distinguish normal system activity from unusual behaviour~\citep{forrest1996unm,hofmeyr1998stide}.
 
-We are interested in whether deep learning models can learn to recognize malicious activity from these sequences, even when they encounter attacks that were not included during training. A model that performs well on attacks it was trained on may be learning patterns specific to the attacks in its training data, rather than characteristics of malicious activity in general. Deep sequence models suit this question because they learn call representations and ordering patterns directly from raw call sequences, without hand-crafted features, and have been used successfully for system-call and log anomaly detection~\citep{kim2016lstm,du2017deeplog}. We investigate this by examining how the models perform when an attack scenario is excluded from training~\citep{sommer2010outside,arp2022dos}.
+New vulnerabilities are disclosed continually, and some are exploited before any detector has seen them (zero-day attacks), so a deployed detector mostly faces attacks that were absent from its training data. We are interested in whether deep learning models can learn to recognize malicious activity from these sequences, even when they encounter attacks that were not included during training. A model that performs well on attacks it was trained on may be learning patterns specific to the attacks in its training data, rather than characteristics of malicious activity in general. Deep sequence models suit this question because they learn call representations and ordering patterns directly from raw call sequences, without hand-crafted features, and have been used successfully for system-call and log anomaly detection~\citep{kim2016lstm,du2017deeplog}. We investigate this by examining how the models perform when an attack scenario is excluded from training~\citep{sommer2010outside,arp2022dos}.
 
 We use the Leipzig Intrusion Detection Data Set (LID-DS-2021), which contains Linux system-call recordings from 15 different attack scenarios~\citep{grimmer2023lidds2021}. We compare three conditions. In the \emph{Seen} condition, the models are trained and tested on separate recordings from the same scenario. In the \emph{Seen (all)} condition, they are trained on all 15 scenarios, including the target's attacks. In the \emph{Held-out} condition, we exclude the target scenario's malicious recordings from training, while still allowing the models to learn from its benign recordings. Comparing Held-out with Seen (all), which uses the same training pool plus the target's attacks, shows how much of the detection depends on having seen that attack.
 
@@ -67,7 +67,7 @@ Our contributions are: (i)~a held-out evaluation of long short-term memory (LSTM
 \section{Data}
 \label{data}
 \subsection{Dataset}
-We use LID-DS-2021~\citep{grimmer2023lidds2021}, a public host-based intrusion detection dataset of Linux system-call traces available at \url{https://github.com/LID-DS/LID-DS}. Its attacks are labelled with timestamps and span several distinct vulnerabilities, giving us control over which attacks the model is exposed to.
+We use LID-DS-2021~\citep{grimmer2023lidds2021}, a public host-based intrusion detection dataset of Linux system-call traces available at \url{https://github.com/LID-DS/LID-DS}. Its attacks are labelled with timestamps and span several distinct vulnerabilities, giving us control over which attacks the model sees.
 
 \subsection{Scenarios}
 \label{data:scenarios}
@@ -114,7 +114,7 @@ We keep only entry events (one token per call) and discard calls before each rec
 \section{Methods}
 \label{sec:modelling}
 
-We use two sequence classifiers, an LSTM network~\citep{hochreiter1997lstm} and a Transformer encoder~\citep{vaswani2017attention} (Figure~\ref{fig:model_pipeline}).
+We use two sequence classifiers, an LSTM network~\citep{hochreiter1997lstm} and a Transformer encoder~\citep{vaswani2017attention} (Figure~\ref{fig:model_pipeline}). We train them on benign windows and labelled attacks rather than on benign data alone, because our question is whether learning from known attacks carries over to new ones; Section~\ref{model:improvements} tests the benign-only alternative.
 
 \subsection{Input representation}
 \label{model:input}
@@ -139,38 +139,33 @@ w_1 y_i\log\hat p_i
 +w_0(1-y_i)\log(1-\hat p_i)
 \right],
 \end{equation}
-where the class weights $w_c = N/(2N_c)$ are computed from the training counts $N_c$ of class $c$ only. We train with Adam (batch size 256, no weight decay) for at most 20 epochs and stop early once the validation loss has not improved for three epochs, keeping the weights from the best epoch. The LSTM uses a learning rate of $10^{-3}$. At that rate the Transformer's training loss stopped improving after the first epoch, so we compared $10^{-3}$, $3\times10^{-4}$ and $10^{-4}$ on a reduced sample of the pooled training and validation data and chose $3\times10^{-4}$, which gave the lowest validation loss; no test data was used. Training curves flatten between epochs 4 and 17, and only two of the 90 configurations reached the 20-epoch limit (Figure~\ref{fig:loss}). A window is predicted malicious when $\hat p_i \ge \tau$, where $\tau$ is the validation score that maximizes F1 on the validation data the condition is allowed to use. All runs used one GTX 1660 Ti GPU (PyTorch 2.9.1, CUDA 12.6), about 83 GPU-hours for all classifier training.
+where the class weights $w_c = N/(2N_c)$ are computed from the training counts $N_c$ of class $c$ only. We train with Adam (batch size 256, no weight decay) for at most 20 epochs and stop early once the validation loss has not improved for three epochs, keeping the weights from the best epoch. The LSTM uses a learning rate of $10^{-3}$. At that rate the Transformer's training loss stopped improving after the first epoch, so we compared $10^{-3}$, $3\times10^{-4}$ and $10^{-4}$ on a reduced sample of the pooled training and validation data and chose $3\times10^{-4}$, which gave the lowest validation loss; no test data was used. Training curves flatten between epochs 4 and 17, and only two of the 90 configurations reached the 20-epoch limit (Appendix~\ref{app:training}). A window is predicted malicious when $\hat p_i \ge \tau$, where $\tau$ is the validation score that maximizes F1 on the validation data the condition is allowed to use. All runs used one GTX 1660 Ti GPU (PyTorch 2.9.1, CUDA 12.6), about 83 GPU-hours for all classifier training.
 
 
 \begin{figure}[!tb]
 \centering
-\begin{minipage}[c]{0.6\linewidth}
-\centering
-\resizebox{\linewidth}{!}{%
 \begin{tikzpicture}[
-    every node/.style={draw, rounded corners, align=center, font=\footnotesize, inner sep=3pt, minimum height=0.8cm},
+    every node/.style={draw, rounded corners, align=center, font=\small, inner sep=3pt, minimum height=0.8cm},
     >=stealth
 ]
-\node (data)  at (0,-0.6)   {Call\\windows\\(50/100/200)};
-\node (embed) at (1.9,-0.6) {Embed.\\(128-d)};
-\node (lstm)  at (4.3,0)    {LSTM (2$\times$128)\\last valid state};
-\node (trans) at (4.3,-1.2) {Transformer (2 blocks,\\4 heads), mean pool};
-\node (head)  at (7.0,-0.6) {Linear +\\sigmoid,\\$\hat p_i \ge \tau$?};
-\node[dashed] (nc) at (4.3,-2.5) {Next-call variant: causal mask, head over calls,\\score $=$ mean neg.\ log-likelihood};
+\node (data)  at (0,0)      {System-call\\windows\\(50/100/200)};
+\node (embed) at (2.55,0)   {Embedding\\(128-d)};
+\node (lstm)  at (5.75,0.65)  {LSTM (2 layers, 128 units),\\last valid hidden state};
+\node (trans) at (5.75,-0.65) {Transformer (2 blocks, 4 heads),\\mean over valid positions};
+\node (head)  at (9.55,0)   {Linear + sigmoid:\\flag if $\hat p_i \ge \tau$};
+\node[dashed] (nc) at (5.75,-2.05) {Next-call variant: causal mask, softmax over calls,\\score $=$ mean negative log-likelihood};
 \draw[->] (data) -- (embed);
 \draw[->] (embed) -- (lstm.west);
 \draw[->] (embed) -- (trans.west);
 \draw[->] (lstm.east) -- (head);
 \draw[->] (trans.east) -- (head);
 \draw[->, dashed] (trans.south) -- (nc.north);
-\end{tikzpicture}}
-\end{minipage}\hfill
-\begin{minipage}[c]{0.38\linewidth}
-\centering
-\includegraphics[width=\linewidth]{loss_seen_all.png}
-\end{minipage}
-\caption{\textbf{Left:} the LSTM and Transformer classifiers share the same windows and embedding size and differ only in the encoder and pooling; both are trained on benign activity and known attacks. Dashed: the next-call variant (Section~\ref{model:improvements}) reuses either encoder as a language model. \textbf{Right:} training and validation loss of the Seen (all) runs; per-target curves are in \texttt{figures/} in the repository.}
-\label{fig:model_pipeline}\label{fig:loss}
+\node (c1) at (1.3,-3.2)  {\textbf{Seen}: target's\\benign + attacks};
+\node (c2) at (5.0,-3.2)  {\textbf{Seen (all)}: all 15\\scenarios' benign + attacks};
+\node (c3) at (8.9,-3.2)  {\textbf{Held-out}: all 15 benign +\\other 14's attacks only};
+\end{tikzpicture}
+\caption{\textbf{Top:} each window of system-call names is embedded and encoded by either an LSTM, which keeps the hidden state of the last real call, or a Transformer encoder, which averages over non-padding positions; a linear layer and sigmoid give $\hat p_i$, and the window is flagged when $\hat p_i \ge \tau$. Dashed: the next-call variant (Section~\ref{model:improvements}) reuses either encoder as a language model trained on benign data. \textbf{Bottom:} training data in the three conditions; all three are tested on the same windows of the target scenario.}
+\label{fig:model_pipeline}
 \end{figure}
 
 \subsection{Experimental conditions}
@@ -215,21 +210,21 @@ Example test windows with their predicted probabilities are in Appendix~\ref{app
 
 \begin{table}[!tb]
   \centering
-  \caption{Test metrics averaged over the 15 targets. ``No detections'': targets where
+  \caption{Test metrics averaged over the 15 targets; precision, recall and FPR are at $\tau$. ``No det.'': targets where
   no attack window was flagged at $\tau$.}
   \label{tab:overall}
   \small
-  \begin{tabular}{llccccc}
+  \begin{tabular}{llccccccc}
     \toprule
-    Model & Condition & AUROC & AUPRC & F1 & FPR & No detections \\
+    Model & Condition & AUROC & AUPRC & F1 & Prec. & Recall & FPR & No det. \\
     \midrule
-    LSTM        & Seen       & 0.715 & 0.395 & 0.399 & 0.084 & 0 \\
-    LSTM        & Seen (all) & 0.716 & 0.400 & 0.366 & 0.019 & 1 \\
-    LSTM        & Held-out   & 0.624 & 0.263 & 0.076 & 0.002 & 8 \\
+    LSTM        & Seen       & 0.715 & 0.395 & 0.399 & 0.477 & 0.414 & 0.084 & 0 \\
+    LSTM        & Seen (all) & 0.716 & 0.400 & 0.366 & 0.856 & 0.317 & 0.019 & 1 \\
+    LSTM        & Held-out   & 0.624 & 0.263 & 0.076 & 0.413 & 0.068 & 0.002 & 8 \\
     \midrule
-    Transformer & Seen       & 0.717 & 0.385 & 0.391 & 0.100 & 0 \\
-    Transformer & Seen (all) & 0.698 & 0.371 & 0.326 & 0.021 & 2 \\
-    Transformer & Held-out   & 0.600 & 0.228 & 0.073 & 0.002 & 7 \\
+    Transformer & Seen       & 0.717 & 0.385 & 0.391 & 0.464 & 0.420 & 0.100 & 0 \\
+    Transformer & Seen (all) & 0.698 & 0.371 & 0.326 & 0.775 & 0.284 & 0.021 & 2 \\
+    Transformer & Held-out   & 0.600 & 0.228 & 0.073 & 0.471 & 0.066 & 0.002 & 7 \\
     \bottomrule
   \end{tabular}
 \end{table}
@@ -237,7 +232,7 @@ Example test windows with their predicted probabilities are in Appendix~\ref{app
 \subsection{LSTM versus Transformer, and window length}
 \label{res:arch}
 
-The two architectures generalize about equally: paired by target, the Transformer minus the LSTM is $-0.024$ AUROC held out ($p = 0.61$), and the only significant difference, $-0.018$ in Seen (all), is about the size of the run-to-run variation. Held-out AUROC is flat across 50-, 100- and 200-call windows (0.605--0.628 for both models).
+The two architectures generalize about equally: paired by target, the Transformer minus the LSTM is $-0.024$ AUROC held out ($p = 0.61$), and the only significant difference, $-0.018$ in Seen (all), is about the size of the run-to-run variation. Held-out AUROC is flat across 50-, 100- and 200-call windows (0.605--0.628 for both models; Appendix~\ref{app:length}).
 
 \subsection{Comparison with baselines}
 \label{res:baselines}
@@ -273,7 +268,7 @@ STIDE, which only sees the target's benign recordings, matches the held-out clas
 \subsection{Improving held-out detection}
 \label{res:improvements}
 
-Setting the threshold from the target's benign data roughly doubles held-out F1 (LSTM 0.076 to 0.152, Transformer 0.073 to 0.160) at close to the intended 1\% false-positive rate, and the number of targets with no detections falls from 8 and 7 to 0 and 1. AUROC does not change, so F1 stays well below STIDE's. In deployment, $\tau$ should therefore come from the protected host's normal activity, not from known attacks.
+Setting the threshold from the target's benign data roughly doubles held-out F1 (LSTM 0.076 to 0.152, Transformer 0.073 to 0.160) at close to the intended 1\% false-positive rate, and the number of targets with no detections falls from 8 and 7 to 0 and 1. AUROC does not change, so F1 stays well below STIDE's. In deployment, $\tau$ should therefore come from the protected host's normal activity.
 
 The next-call models achieve the highest held-out AUROC of all methods (Table~\ref{tab:baselines}; paired comparisons in Table~\ref{tab:nextcall}). Their mean AUROC of 0.660 (LSTM) and 0.659 (Transformer) is higher than STIDE $n = 6$ on 14 of 15 targets ($p = 0.001$), although the margin is small (about +0.03 over $n = 6$), and slightly above STIDE $n = 10$ on average (0.644). The largest gains are on CVE-2017-7529 (0.966--0.968 against 0.575--0.888 for the classifiers) and CVE-2020-23839 (0.881--0.891, above STIDE even at $n = 10$). As next-call models the LSTM and Transformer agree within 0.010 per target, so the classifiers' large gap on CVE-2017-7529 came from what they learned from the other scenarios rather than from the encoder. The ten hard targets stay near chance (0.49--0.62), and Seen (all) remains clearly better.
 
@@ -290,9 +285,9 @@ The next-call models achieve the highest held-out AUROC of all methods (Table~\r
 \section{Limitations}
 \label{sec:limitations}
 
-\paragraph{What ``unknown'' means here.} Held-out keeps the target's benign recordings in training, and all 15 scenarios were recorded with the same tooling in containers, so a held-out attack runs against an application and environment the model has already seen. Results say little about zero-day attacks or noisier production hosts; testing on a second dataset or on applications absent from training would measure this.
+\paragraph{What ``unknown'' means here.} Held-out keeps the target's benign recordings in training, and all 15 scenarios were recorded with the same tooling in containers, so a held-out attack runs against an application and environment the model has already seen. Results say little about zero-day attacks or noisier production hosts; a second dataset or applications absent from training would test this.
 
-\paragraph{Labels and input representation.} The recording-level labels (Section~\ref{data:splits}) can make an attack easier or harder to separate, and the models see only call names, so attacks that differ mainly in their arguments are close to invisible. Adding arguments or file paths as tokens, or labelling per thread, would address both.
+\paragraph{Labels and input representation.} The recording-level labels (Section~\ref{data:splits}) can make an attack easier or harder to separate, and the models see only call names, so attacks that differ mainly in their arguments are close to invisible. Argument or file-path tokens, or per-thread labels, would address both.
 
 \paragraph{Statistical power and scale.} Seen (all) provides a closer control for access to the target's attacks, but its training-set size and validation composition still differ from Held-out. We have one run per configuration and only about 18 attack recordings per test split, so differences of about 0.02 AUROC or less and $p$-values near 0.05 should not be over-interpreted; repeated seeds and recording-level metrics would address this. The models are also small (about 280k parameters) and capped at 200-call windows, and larger models or pretraining on benign traces could change both the absolute results and the LSTM--Transformer comparison.
 
@@ -300,13 +295,13 @@ The next-call models achieve the highest held-out AUROC of all methods (Table~\r
 \section{Ethical Considerations}
 \label{sec:ethics}
 
-Our detectors make errors in both directions. False positives could flag legitimate activity as malicious and disrupt services if automated responses were triggered, and false negatives, which dominate for unseen attacks in our results, leave attacks undetected. Because accuracy on seen attacks overstates protection against new ones, an organization that deploys such a detector on the strength of benchmark results could wrongly relax other defences. Model outputs should therefore only prompt further investigation, never serve as evidence that an attack occurred or that a host is safe. System-call logs can contain sensitive information such as process identifiers, file paths and application inputs. We used only the public LID-DS-2021 dataset and only system-call names. Finally, the work is dual-use: knowing which attacks evade detection can help defenders but also attackers, so we report aggregate behaviour, such as call-frequency similarity, rather than instructions for evading detection.
+Our detectors make errors in both directions. False positives could flag legitimate activity as malicious and disrupt services if automated responses were triggered, and false negatives, which dominate for unseen attacks in our results, leave attacks undetected. Because accuracy on seen attacks overstates protection against new ones, an organization that deploys such a detector on the strength of benchmark results could wrongly relax other defences. Model outputs should therefore only prompt further investigation, never serve as evidence that an attack occurred or that a host is safe. System-call logs can contain sensitive information such as process identifiers, file paths and application inputs. We used only the public LID-DS-2021 dataset, whose benign users and attacks are simulated against containers, so no real users' activity was recorded, and only system-call names. Finally, the work is dual-use: knowing which attacks evade detection can help defenders but also attackers, so we report aggregate behaviour, such as call-frequency similarity, rather than instructions for evading detection.
 
 
 \section{Conclusion}
 \label{sec:conclusion}
 
-We explored how well LSTM- and Transformer-based detectors can transfer to novel attacks. Transitioning from Seen (all) to Held-out led to a drop in mean AUROC for the LSTM model from 0.716 to 0.624 and for the Transformer model from 0.698 to 0.600. As Seen and Seen (all) performed similarly, the degradation in transfer performance is largely attributable to the absence of the target's own attack examples from training. There was a high correlation between held-out AUROC and the total variation distance between malicious and benign call frequencies, implying a close relationship between system-call usage and transfer capability. Whilst next-call models had the best held-out AUROC (LSTM 0.660, Transformer 0.659), their performance was only slightly better than STIDE. Setting the decision threshold from the target's benign validation data (1\% false-positive rate) improved held-out F1 scores (LSTM 0.076 to 0.152, Transformer 0.073 to 0.160). Taken together, these results suggest that a detector's performance against seen attacks may provide an inflated assessment of its utility for novel attacks. Further research into the influence of multiple random seeds, system-call argument data and additional data sources beyond controlled containers should be undertaken (see Section~\ref{sec:limitations}).
+We explored how well LSTM- and Transformer-based detectors can transfer to novel attacks. Withholding the target's attacks lowered mean AUROC from 0.716 to 0.624 (LSTM) and from 0.698 to 0.600 (Transformer). As Seen and Seen (all) performed similarly, the drop is most consistent with the absence of the target's own attack examples from training. There was a high correlation between held-out AUROC and the total variation distance between malicious and benign call frequencies, implying a close relationship between system-call usage and transfer capability. Whilst next-call models had the best held-out AUROC (LSTM 0.660, Transformer 0.659), their performance was only slightly better than STIDE. Setting the threshold from the target's benign data doubled held-out F1. Taken together, these results suggest that a detector's performance against seen attacks may provide an inflated assessment of its utility for novel attacks. Further research into the influence of multiple random seeds, system-call argument data and additional data sources beyond controlled containers should be undertaken (see Section~\ref{sec:limitations}).
 
 
 \bibliographystyle{plainnat}
@@ -430,6 +425,26 @@ Table~\ref{tab:examples} shows two typical cases. The CVE-2012-2122 window is as
     \bottomrule
   \end{tabular}
 \end{table}
+
+\section{Training curves}
+\label{app:training}
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=0.8\linewidth]{loss_seen_all.png}
+  \caption{Training (dashed) and validation (solid) class-weighted binary cross-entropy per epoch for the two Seen (all) models; dots mark the epoch whose weights were kept. The LSTM's validation loss is lowest at epoch 14 (0.300) and the Transformer's at epoch 8 (0.314), and early stopping ends training at epochs 17 and 11. Per-target curves for Seen and Held-out are in \texttt{figures/loss\_seen.png} and \texttt{figures/loss\_held\_out.png} in the repository.}
+  \label{fig:loss}
+\end{figure}
+
+\section{Window length}
+\label{app:length}
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=\linewidth]{auroc_by_length.png}
+  \caption{Mean test AUROC over the 15 targets by evaluation window length. For seen attacks, AUROC rises by 0.01--0.02 from 50 to 100 calls and is flat after that; held-out AUROC stays between 0.605 and 0.628 at every length for both models. Each model is trained on a mix of all three lengths, so this varies evaluation length, not training length.}
+  \label{fig:length}
+\end{figure}
 
 \clearpage
 \input{checklist.tex}

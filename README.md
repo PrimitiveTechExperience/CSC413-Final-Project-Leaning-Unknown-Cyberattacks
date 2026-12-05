@@ -1,10 +1,9 @@
 # Beyond Known Attacks: Can Deep Learning Models Detect Previously Unknown Cyberattacks?
 
-> **Rough draft.** Wording will change before submission; the numbers come from
-> [results_summary/results.md](results_summary/results.md).
-
 CSC413 final project. Ryan H. Lin, Sebastian Sperneac, Arman Hovhannisyan,
-Evan Tao (University of Toronto Mississauga).
+Evan Tao (University of Toronto Mississauga); see
+[Work distribution](#work-distribution) for who did what. All numbers come from
+[results_summary/results.md](results_summary/results.md).
 
 Host-based intrusion detection systems watch the system calls a program makes.
 Deep sequence models do well at telling benign from malicious call sequences,
@@ -39,8 +38,10 @@ uses the same pool of training data as Held-out, plus the target's attacks.
    At the validation-chosen threshold the collapse is larger: mean F1 falls
    from 0.33–0.40 to under 0.08, and in 8 (LSTM) and 7 (Transformer) of the
    held-out targets the model flags no attack windows at all.
-2. **Seen and Seen (all) score almost the same**, so the gap comes from access to
-   the target's own attacks, not from training on one scenario versus all 15.
+2. **Seen and Seen (all) score almost the same**, so the gap is most consistent
+   with losing access to the target's own attacks rather than with training on
+   one scenario versus all 15 (training-set size and validation data still
+   differ between Seen (all) and Held-out; see [Limitations](#limitations)).
 3. **Transfer happens, but only for a few attacks.** Held-out AUROC stays high
    for the password brute force (0.84–0.86), the MySQL authentication bypass
    (0.84–0.85) and CouchDB (0.94), and for the nginx overflow with the LSTM
@@ -81,6 +82,7 @@ uses the same pool of training data as Held-out, plus the target's attacks.
 - [Limitations](#limitations)
 - [Ethical considerations](#ethical-considerations)
 - [Conclusion](#conclusion)
+- [Work distribution](#work-distribution)
 - [Repository layout and reproduction](#repository-layout-and-reproduction)
 
 Supplementary documentation: [docs/reproduction.md](docs/reproduction.md)
@@ -91,9 +93,12 @@ all figures are in [figures/](figures/).
 
 ## Data
 
-LID-DS-2021 runs a vulnerable service in a Docker container, simulates normal
-users, and in attack recordings adds an attacker that exploits a documented
-vulnerability. Each recording has a system-call trace and JSON metadata with the
+We use the Leipzig Intrusion Detection Data Set, LID-DS-2021 (Grimmer et al.,
+"Dataset Report: LID-DS 2021", *Critical Information Infrastructures
+Security*, LNCS 13723, Springer, 2023), which is public at
+[github.com/LID-DS/LID-DS](https://github.com/LID-DS/LID-DS). It runs a
+vulnerable service in a Docker container, simulates normal users, and in attack
+recordings adds an attacker that exploits a documented vulnerability. Each recording has a system-call trace and JSON metadata with the
 exploit timestamps.
 
 | Scenario | Vulnerable software | Attack | Steps |
@@ -126,7 +131,8 @@ recording into per-thread streams, and cut the streams into non-overlapping
 windows whose length is drawn from {50, 100, 200} with a fixed seed. Short final
 windows are kept and padding is masked. A window is malicious if it contains a
 call at or after the first non-reconnaissance exploitation timestamp (only
-CVE-2017-12635_6's port scan counts as reconnaissance).
+CVE-2017-12635_6's port scan counts as reconnaissance). We use no data
+augmentation: every window is an unmodified slice of a real recording.
 
 **Window caps.** The full dataset has about 35.9M windows (4.3B calls). After
 the recording-level split we keep a uniform random sample of at most 100k
@@ -208,8 +214,9 @@ comes first), the LSTM runs left to right and the Transformer uses a causal
 mask, so the prediction at position t sees only calls 0 … t−1. A linear head
 outputs a distribution over the target's benign vocabulary (15–64 calls), and
 a window's anomaly score is its mean negative log-likelihood per call. Calls that
-never occur in the target's benign training windows map to `<unk>`, which the
-model never predicts, so they raise the score. These models have 268k–282k
+never occur in the target's benign training windows map to `<unk>`, which is
+in the output softmax but never a training target, so its probability is small
+but non-zero and an unseen call adds a large but finite negative log-likelihood. These models have 268k–282k
 parameters.
 
 ## Training and hyperparameters
@@ -423,10 +430,10 @@ Transformer (9 of 15, p = 0.61); AUPRC +0.050 (11 of 15, p = 0.12) and +0.085
 (12 of 15, p = 0.035). Against Seen (all), STIDE is lower by 0.065–0.082
 AUROC (on 13–14 of 15 targets, p ≤ 0.007).
 
-- **The same targets are detectable.** STIDE is well above chance on exactly
+- **Mostly the same targets are detectable.** STIDE is well above chance on
   the four targets where the held-out models transfer (Bruteforce,
-  CVE-2012-2122, CVE-2017-7529, CouchDB), and near chance on almost all the
-  others.
+  CVE-2012-2122, CVE-2017-7529, CouchDB), plus CVE-2020-23839 (below), and
+  near chance on all the others.
 - **STIDE is clearly ahead on two targets.** CVE-2017-7529 (0.959 against
   0.888 and 0.575) and CVE-2020-23839, where longer n-grams help a lot (0.642
   at n = 3, 0.826 at n = 10, against 0.579 and 0.558 held out). It also has
@@ -464,8 +471,8 @@ scenarios). The 30 runs took about 6.5 GPU-hours.
 
 | Method (Held-out) | AUROC | AUPRC | F1 | Precision | Recall | FPR | Targets with no detections |
 |---|---|---|---|---|---|---|---|
-| LSTM classifier | 0.624 | 0.263 | 0.076 | | | 0.002 | 8 |
-| Transformer classifier | 0.600 | 0.228 | 0.073 | | | 0.002 | 7 |
+| LSTM classifier | 0.624 | 0.263 | 0.076 | 0.413 | 0.068 | 0.002 | 8 |
+| Transformer classifier | 0.600 | 0.228 | 0.073 | 0.471 | 0.066 | 0.002 | 7 |
 | LSTM classifier, benign τ | 0.624 | 0.263 | 0.152 | 0.336 | 0.121 | 0.009 | 0 |
 | Transformer classifier, benign τ | 0.600 | 0.228 | 0.160 | 0.268 | 0.134 | 0.010 | 1 |
 | STIDE n = 6 | 0.633 | 0.313 | 0.326 | 0.572 | 0.272 | 0.007 | 0 |
@@ -507,8 +514,9 @@ comparison with STIDE uses the same rule.
   learned from the other scenarios, not from the encoder.
 - **Still little help on the hard targets.** The ten targets where every
   method is near chance stay near chance (0.49–0.62), and CVE-2018-3760 drops
-  just below 0.5. Seen (all) is still clearly better: knowing the attack beats any
-  benign-only model we tried.
+  just below 0.5. Seen (all) is still better on average: clearly so for the
+  LSTM (next-call lower on 14 of 15 targets, p = 0.001), but not significantly
+  for the Transformer (lower on 11 of 15, p = 0.12).
 - **F1 is similar to STIDE's** (0.28 against 0.33; next-call higher on 7 of
   15 targets, p = 1.0). STIDE is clearly ahead on CWE-89-SQL-injection,
   ZipSlip, CVE-2014-0160 and CVE-2020-23839, where its n-gram score puts more
@@ -613,8 +621,9 @@ variation distance between their call-frequency distributions). Some examples
 held-out attacks much worse than seen ones, that is, to rely largely on the
 specific attacks in their training data. The results support this. AUROC drops
 for 14–15 of 15 targets when the target's attacks are withheld, and because Seen
-and Seen (all) score the same, the drop is caused by the missing attack
-examples rather than by a smaller or less diverse training set. Under a
+and Seen (all) score the same, the drop is most consistent with the missing
+attack examples rather than a smaller or less diverse training set (Seen (all)
+and Held-out still differ somewhat in training size and validation data). Under a
 realistic deployment, where the threshold must be set from known attacks, the
 held-out models catch under 30% of malicious windows overall and none at all
 for 7–8 targets.
@@ -666,7 +675,9 @@ attacks they were trained on.
   run (`close×200`), and the missed malicious windows we inspected mix `close`
   with other calls. We did not check why the held-out models also score pure `close`
   windows so highly; one possibility is that similar runs appear in other
-  scenarios' attack windows.
+  scenarios' attack windows. This is not useful transfer, and it inflates the
+  held-out means: without CouchDB they fall to 0.601 (LSTM) and 0.575
+  (Transformer).
 - **Juice-Shop is at chance even when seen** (AUROC 0.48–0.50). Its malicious
   and benign windows have the most similar call mix of all targets (TV
   distance 0.007). The scenario has a single attack timestamp for a
@@ -718,8 +729,11 @@ overstate how well such systems protect against new vulnerabilities.
 
 System-call recordings can contain sensitive data such as file paths,
 process identifiers and request contents. We use only the public LID-DS-2021
-dataset and only system-call names, and the repository contains no raw
-recordings. Where our analysis describes why attacks go undetected, we report
+dataset, whose benign users and attacks are simulated against containers, so no
+real users' activity was recorded; we keep only system-call names, and the
+repository contains no raw recordings. The same controlled setup limits what
+the models and data can tell us about real hosts; see
+[Limitations](#limitations). Where our analysis describes why attacks go undetected, we report
 aggregate behaviour (for example, call-frequency similarity) rather than
 instructions for evading detection.
 
@@ -729,9 +743,9 @@ We tested whether LSTM- and Transformer-based system-call detectors can detect
 attacks they were not trained on. Mostly, they cannot. Withholding the target's
 attacks from training (Seen (all) to Held-out) lowered mean AUROC from 0.716 to
 0.624 for the LSTM and from 0.698 to 0.600 for the Transformer. Because Seen and
-Seen (all) performed almost identically, this drop comes from missing the
-target's own attack examples rather than from less or less diverse training
-data. Transfer occurred mainly for attacks whose system-call usage differs
+Seen (all) performed almost identically, this drop is most consistent with
+missing the target's own attack examples rather than with less or less diverse
+training data. Transfer occurred mainly for attacks whose system-call usage differs
 clearly from benign behaviour (Spearman's ρ between call-frequency distance and
 held-out AUROC: 0.93 for the LSTM, 0.84 for the Transformer).
 
@@ -744,6 +758,25 @@ best held-out AUROC (0.660 / 0.659), higher than STIDE on 14 of 15 targets
 Performance on seen attacks therefore overstates a detector's usefulness
 against novel ones. Future work: multiple random seeds, system-call arguments,
 and data from outside controlled container environments.
+
+## Work distribution
+
+- **Sebastian Sperneac**
+  - Proposal: introduction, modelling and ethics sections.
+  - Implemented the data pipeline and the full training setup.
+  - Ran all experiments and wrote the analysis scripts, figures and results summary.
+  - Implemented the next-call models and the benign-data threshold.
+  - First full draft of the final report and README, final revisions.
+- **Ryan Lin**
+  - Implementation baseline: created the repository and the initial code structure (config, LSTM and Transformer models, training loop, metrics, experiment scripts, initial tests).
+  - Baselines: implemented the STIDE and bag-of-calls logistic regression baselines, with tests and reproduction instructions.
+  - Final report: rewrote the Discussion and Limitations sections, trimmed the Ethics section and fixed merge issues, final revisions.
+- **Arman Hovhannisyan**
+  - Proposal: wrote and later rewrote the abstract, added his author details and fixed the missing LID-DS reference.
+  - Final report: wrote the Conclusion.
+  - Reviewed and suggested edits in the final report and README.md.
+- **Evan Tao**
+  - Reviewed and suggested edits in the final report and README.md.
 
 ## Repository layout and reproduction
 
@@ -783,6 +816,7 @@ docs/                       reproduction and GPU setup guides
 results_summary/            result tables (Markdown + CSV) and prediction examples
 figures/                    plots used in this README and the report
 Proposal/                   LaTeX proposal (NeurIPS 2026 template)
+final_report/               LaTeX final report and NeurIPS checklist
 ```
 
 Quick start (details in [docs/reproduction.md](docs/reproduction.md)):
